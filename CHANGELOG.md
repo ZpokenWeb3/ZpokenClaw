@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.0.0] - 2026-03-26
+
+### Added
+
+- **Layer 3: LLM-as-Judge** — Semantic evaluation of output quality using a configurable LLM endpoint. Criteria marked `semantic: true` are assessed for factual grounding, completeness, coherence, and hallucination risk. Supports both OpenAI-compatible and Anthropic API formats.
+- **Confidence threshold** — Judge must be at least 70% confident (configurable) that a criterion is unmet before failing it. Prevents false negatives from uncertain small models.
+- **Verdict caching** — SHA-256 content hash with 30-minute TTL prevents re-judging the same output on retry loops.
+- **Fail-open design** — Judge errors (timeout, HTTP failure, parse error) never block delivery. Layer 2 results stand alone when the judge is unavailable.
+- **`semantic` flag on criteria** — New boolean field that opts a criterion into LLM judge evaluation.
+- **Judge verdict in `/loop`** — The `/loop` command now shows per-criterion judge results with confidence scores.
+- **Session-scoped state** (`ownerSessionKey`) — Only the session that created the eval state can modify it.
+- **Blocked message recovery** — When the outbound gate replaces a message in strict mode, the original is saved and recovery context is injected on the next turn.
+- **Sub-agent outcome tracking** — `subagent_ended` hook records completion outcomes (ok/error/timeout/killed/reset/deleted).
+- **Repetition detection** — Jaccard similarity (>0.7 threshold) on a 10-message circular buffer catches the agent sending the same failed response repeatedly.
+- **Error loop detection** — `after_tool_call` hook fingerprints errors and flags when the same error repeats 2+ times (>0.8 similarity).
+- **Side-conversation handling** — Messages unrelated to the active task bypass Gate 3 (criteria check) so the agent can answer quick questions without breaking the loop.
+- **Health monitor service** — Background service probes configured endpoints every 15 minutes. Alerts injected into agent context after 2 consecutive failures.
+- **Commands** — `/loop` (status), `/stop` (abort), `/retry` (reset iterations), `/skip` (single-use gate override).
+
+### Changed
+
+- **Plugin config** — New fields: `enableLlmJudge`, `judgeProvider`, `judgeModel`, `judgeTimeoutMs`, `judgeConfidenceThreshold`.
+- **Phase 1 check** — No longer flags criteria that have `semantic: true` as "weak" (they don't need pattern/keywords).
+- **`registerTaskEvalTools`** — Now accepts `JudgeConfig` parameter for Layer 3 configuration.
+
+## [1.0.0] - 2026-03-24
+
+### Added
+
+- Initial release.
+- Two-layer evaluation: structural phase checks (Layer 1) and regex/keyword matching (Layer 2).
+- `task_eval` and `task_clear` agent tools.
+- `before_prompt_build` hook with context injection and auto-memory search.
+- `message_sending` hook with 4-gate outbound enforcement (strict/soft/audit modes).
+- `before_tool_call` hook for sub-agent model and criteria injection.
+- `llm_input` hook for model capture.
+- `after_tool_call` hook for memory search tracking.
+- `tool_result_persist` hook for tool result annotation.
+- Per-turn state management with repetition detection.
+- Keyword-based memory file search (zero-LLM context injection).

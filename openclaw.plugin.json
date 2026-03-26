@@ -1,0 +1,75 @@
+{
+  "id": "oc12-eval-loop",
+  "name": "OC12 Evaluator-Optimizer Loop v2",
+  "description": "Enforces evaluator-optimizer loops with session-scoped state, orchestrator pattern, side-conversation handling, replace-not-cancel gates, model propagation, loop commands, and health monitoring.",
+  "version": "2.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": ["strict", "soft", "audit"],
+        "default": "strict"
+      },
+      "maxIterations": {
+        "type": "number",
+        "default": 2
+      },
+      "enableOutboundGate": {
+        "type": "boolean",
+        "default": true
+      },
+      "enableContextInjection": {
+        "type": "boolean",
+        "default": true
+      },
+      "enableDelegationGate": {
+        "type": "boolean",
+        "default": true
+      },
+      "enableToolResultGate": {
+        "type": "boolean",
+        "default": true
+      },
+      "enableHealthMonitor": {
+        "type": "boolean",
+        "default": true
+      },
+      "enableLlmJudge": {
+        "type": "boolean",
+        "default": true
+      },
+      "judgeProvider": {
+        "type": "string",
+        "default": "claude"
+      },
+      "judgeModel": {
+        "type": "string",
+        "default": "claude-sonnet-4-5-20241022"
+      },
+      "judgeTimeoutMs": {
+        "type": "number",
+        "default": 30000
+      },
+      "judgeConfidenceThreshold": {
+        "type": "number",
+        "default": 0.7
+      }
+    }
+  },
+  "uiHints": {
+    "mode": { "label": "Enforcement Mode", "placeholder": "strict" },
+    "maxIterations": { "label": "Max Iterations Per Phase" },
+    "enableOutboundGate": { "label": "Enable Outbound Message Gate" },
+    "enableContextInjection": { "label": "Enable Context Injection" },
+    "enableDelegationGate": { "label": "Enable Delegation + Model Injection" },
+    "enableToolResultGate": { "label": "Enable Tool Result Annotation" },
+    "enableHealthMonitor": { "label": "Enable Service Health Monitor" },
+    "enableLlmJudge": { "label": "Enable LLM-as-Judge (Layer 3)" },
+    "judgeProvider": { "label": "Judge Model Provider", "placeholder": "qwen-9b" },
+    "judgeModel": { "label": "Judge Model ID", "placeholder": "unsloth/Qwen3.5-9B-GGUF" },
+    "judgeTimeoutMs": { "label": "Judge Timeout (ms)" },
+    "judgeConfidenceThreshold": { "label": "Judge Confidence Threshold", "placeholder": "0.7" }
+  }
+}

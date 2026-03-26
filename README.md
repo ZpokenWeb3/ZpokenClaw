@@ -1,0 +1,289 @@
+# ZpokenClaw
+
+**Quality gates for AI agents.** Stop hallucinated, incomplete, or untested output from reaching users.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![OpenClaw Plugin](https://img.shields.io/badge/OpenClaw-plugin-orange)](https://openclaw.ai)
+[![Node.js 18+](https://img.shields.io/badge/node-18%2B-green)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue)](https://www.typescriptlang.org)
+
+An [OpenClaw](https://openclaw.ai) plugin that enforces evaluator-optimizer loops at every phase of an agent's task lifecycle. Three layers of validation — structural checks, pattern matching, and LLM-as-Judge — ensure the agent's work actually meets the criteria before it's delivered.
+
+## Quick Start
+
+```bash
+cp -r oc12-eval-loop ~/.openclaw/extensions/
+```
+
+```jsonc
+// openclaw.json
+{ "plugins": { "entries": { "oc12-eval-loop": { "enabled": true } } } }
+```
+
+```bash
+openclaw gateway restart
+```
+
+That's it. The plugin activates automatically — the agent calls `task_eval` at phase boundaries, and the plugin enforces quality gates.
+
+---
+
+## Why
+
+LLM agents are confident liars. They'll tell you a task is done when it isn't, cite URLs that don't exist, and summarize data they never fetched. Prompt engineering helps, but it's not enforceable — the agent can ignore instructions when context gets long.
+
+This plugin makes quality **programmatic**. Every phase boundary is a gate. Every criterion is checked. The agent cannot deliver output that doesn't pass. And when it fails, it gets specific feedback on _what_ failed and _why_, so the retry loop actually converges.
+
+## Three-Layer Evaluation
+
+```
+Layer 1 ──  Structural phase checks            free, instant, hardcoded
+              │
+Layer 2 ──  Regex + keyword matching           free, instant, per-criterion
+              │
+Layer 3 ──  LLM-as-Judge (semantic)            1-3s, opt-in, configurable
+              │
+           Combined verdict ── PASS / FAIL / ESCALATE
+```
+
+**Layer 1** checks that the agent followed the protocol — did it load context? Does the plan have steps? Did execution produce results, not just errors?
+
+**Layer 2** checks output against measurable criteria — regex patterns (e.g. `https?://` to verify URLs exist) and keyword presence (all must appear, case-insensitive).
+
+**Layer 3** sends the output to a separate LLM (any OpenAI-compatible or Anthropic endpoint) to assess semantic quality: factual grounding, completeness, coherence, hallucination risk. Only runs on criteria explicitly marked `semantic: true`. Fail-open — if the judge is unreachable, Layer 2 results stand.
+
+## How It Works
+
+```
+1. User sends a task
+2. Agent plans → calls task_eval(phase=1) with criteria
+3. Agent researches → calls task_eval(phase=2)
+4. Agent executes → calls task_eval(phase=3) with output
+   ├── PASS → agent delivers to user
+   └── FAIL → plugin injects failure reasons, agent retries (max 2)
+              └── still failing → ESCALATE to user
+5. Agent commits → task_eval(phase=6) clears state on PASS
+```
+
+If the agent tries to respond before passing evaluation, the outbound gate intercepts the message — in `strict` mode, it replaces the content with a placeholder and saves the original for recovery on the next turn.
+
+## Evaluation Criteria
+
+Define what "done" looks like. Each criterion can use any combination of checks:
+
+```jsonc
+[
+  // Structural: regex pattern
+  { "id": "has-url", "text": "Output includes a source URL", "pattern": "https?://" },
+
+  // Keyword: all must appear
+  { "id": "covers-topic", "text": "Mentions pricing and availability", "keywords": ["pricing", "availability"] },
+
+  // Semantic: LLM judge evaluates quality
+  { "id": "accurate", "text": "Data is factually correct, not fabricated", "semantic": true },
+
+  // Combined: pattern for structure + semantic for quality
+  { "id": "has-real-data", "text": "Contains real statistics with sources", "pattern": "\\d+%", "semantic": true },
+
+  // Optional: failure is a warning, not a block
+  { "id": "nice-formatting", "text": "Uses markdown tables", "keywords": ["---|"], "required": false }
+]
+```
+
+## Architecture
+
+```
+User Message
+     │
+     ▼
+┌─ before_prompt_build ─────────────────────────┐
+│  Auto-search memory files for context          │
+│  Detect side conversations during active loops │
+│  Inject retry failure context                  │
+│  Inject active task criteria checklist         │
+│  Inject service health alerts                  │
+└────────────────────────────────────────────────┘
+     │
+     ▼
+┌─ LLM + Agent Logic ───────────────────────────┐
+│  llm_input ──────── capture model/provider     │
+│  before_tool_call ── inject criteria into      │
+│                      sub-agent spawns          │
+│  after_tool_call ─── track context loading,    │
+│                      detect error loops        │
+│  tool_result_persist ── annotate results       │
+│                         with eval warnings     │
+└────────────────────────────────────────────────┘
+     │
+     ▼
+┌─ task_eval (agent calls this tool) ────────────┐
+│  Layer 1: Phase structural checks              │
+│  Layer 2: Regex / keyword matching             │
+│  Layer 3: LLM-as-Judge (semantic criteria)     │
+│  → PASS / FAIL / ESCALATE                      │
+└────────────────────────────────────────────────┘
+     │
+     ▼
+┌─ message_sending (outbound gate) ──────────────┐
+│  Gate 0: Long response warning                 │
+│  Gate 1: Context loading enforcement           │
+│  Gate 2: Repetition detection (Jaccard > 0.7)  │
+│  Gate 3: Criteria enforcement                  │
+└────────────────────────────────────────────────┘
+     │
+     ▼
+  User receives message
+```
+
+## Configuration
+
+All settings are optional. Defaults work out of the box.
+
+```jsonc
+{
+  "plugins": {
+    "entries": {
+      "oc12-eval-loop": {
+        "enabled": true,
+        "config": {
+          // Enforcement: "strict" (block), "soft" (warn), "audit" (log only)
+          "mode": "strict",
+
+          // Max retries per phase before escalating to user
+          "maxIterations": 2,
+
+          // Toggle individual features
+          "enableOutboundGate": true,
+          "enableContextInjection": true,
+          "enableDelegationGate": true,
+          "enableToolResultGate": true,
+          "enableHealthMonitor": true,
+
+          // LLM-as-Judge (Layer 3)
+          "enableLlmJudge": true,
+          "judgeProvider": "your-provider-key",    // key from models.providers
+          "judgeModel": "your-model-id",
+          "judgeTimeoutMs": 30000,
+          "judgeConfidenceThreshold": 0.7          // min confidence to fail a criterion
+        }
+      }
+    }
+  }
+}
+```
+
+### Enforcement Modes
+
+| Mode | Unmet criteria | Repetition detected | Missing context |
+|------|---------------|---------------------|-----------------|
+| **strict** | Replace message, save for recovery | Block | Block |
+| **soft** | Append warning to message | Append warning | Append warning |
+| **audit** | Log only, pass through | Log only | Log only |
+
+### LLM Judge Setup
+
+The judge reads its endpoint from your existing `models.providers` config. Point `judgeProvider` at any configured provider:
+
+- **OpenAI-compatible** (llama.cpp, vLLM, Ollama, etc.) — auto-detected, uses `/chat/completions`
+- **Anthropic** — auto-detected, uses `/v1/messages` with `x-api-key`
+
+The API format is resolved from the provider's `api` field. No extra configuration needed.
+
+## Commands
+
+Control the eval loop from chat:
+
+| Command | What it does |
+|---------|-------------|
+| `/loop` | Show status: phase, iteration, criteria checklist, judge verdict |
+| `/stop` | Abort the loop, clear state, return to normal |
+| `/retry` | Reset iteration count — allow more attempts |
+| `/skip` | Override the outbound gate once (single-use) |
+
+## Tools
+
+### `task_eval`
+
+The evaluation gate. The agent calls this at every phase boundary.
+
+| Parameter | Type | When | Description |
+|-----------|------|------|-------------|
+| `phase` | `0-6` | Always | Current phase |
+| `original_request` | `string` | Phase 1 | User's original ask |
+| `criteria` | `Criterion[]` | Phase 1 | Success criteria |
+| `output_summary` | `string` | Always | Text to evaluate |
+
+Returns `PASS`, `FAIL` (with specific unmet criteria and fix instructions), or `ESCALATE` (max iterations exceeded).
+
+### `task_clear`
+
+Manually clear the active evaluation state. Use when a task is abandoned or the loop isn't needed.
+
+## Hooks
+
+| Hook | When | What |
+|------|------|------|
+| `before_prompt_build` | Every turn | Inject context, detect side-conversations, recover from blocks |
+| `message_sending` | Before delivery | 4-gate outbound enforcement |
+| `before_tool_call` | Sub-agent spawn | Auto-inject model + unmet criteria |
+| `llm_input` | Before LLM call | Capture active model for propagation |
+| `after_tool_call` | After any tool | Track context loading, detect error loops |
+| `tool_result_persist` | Tool result saved | Annotate with eval warnings |
+| `subagent_ended` | Sub-agent done | Track outcomes (ok/error/timeout/killed) |
+
+## Health Monitor
+
+Background service that probes endpoints every 15 minutes. Alerts are injected into agent context when services go down.
+
+Three probe types:
+- **`systemd`** — `systemctl is-active <unit>`
+- **`port`** — TCP connect (5s timeout)
+- **`http`** — GET request (10s timeout)
+
+Alerts after 2 consecutive failures. Configurable via `getDefaultChecks()`.
+
+## Project Structure
+
+```
+oc12-eval-loop/
+├── index.ts                     Entry point — registers everything
+├── state.ts                     Task state persistence
+├── eval-engine.ts               Layer 2: regex/keyword engine
+├── llm-judge.ts                 Layer 3: LLM-as-Judge
+├── phase-checks.ts              Layer 1: structural phase checks
+├── turn-state.ts                Per-turn flags + repetition detection
+├── memory-search.ts             Zero-LLM memory file search
+├── tools/
+│   └── task-eval.ts             task_eval + task_clear tools
+├── hooks/
+│   ├── before-prompt-build.ts   Context injection + recovery
+│   ├── message-sending.ts       Outbound gate (4 gates)
+│   ├── before-tool-call.ts      Sub-agent criteria injection
+│   ├── llm-input.ts             Model capture
+│   ├── after-tool-call.ts       Error loop detection
+│   ├── tool-result-persist.ts   Result annotation
+│   └── subagent-ended.ts        Sub-agent tracking
+├── commands/
+│   └── loop-commands.ts         /loop /stop /retry /skip
+├── services/
+│   └── health-monitor.ts        Background health probing
+├── openclaw.plugin.json         Plugin manifest + config schema
+├── package.json
+├── tsconfig.json
+└── LICENSE
+```
+
+## Requirements
+
+- [OpenClaw](https://openclaw.ai) v2026.2+
+- Node.js 18+ (native `fetch`, `AbortController`, `crypto`)
+
+## Acknowledgments
+
+Built on [OpenClaw](https://openclaw.ai) — the plugin SDK, hook system, agent runtime, and session architecture are what make this level of agent instrumentation possible without forking the runtime.
+
+Layer 3 (LLM-as-Judge) applies the idea from [Judging LLM-as-a-Judge (NeurIPS 2023)](https://arxiv.org/abs/2306.05685) that a separate model can reliably evaluate another model's output. The specific implementation — fail-open, confidence thresholds, content-hash caching, dual API format support — is original to this plugin.
+
+## License
+
+[MIT](LICENSE)

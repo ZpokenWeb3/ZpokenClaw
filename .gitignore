@@ -1,0 +1,5 @@
+node_modules/
+.task_state.json
+service-state.json
+*.log
+.DS_Store

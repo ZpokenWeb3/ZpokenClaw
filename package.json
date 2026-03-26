@@ -1,0 +1,49 @@
+{
+  "name": "zpokenclaw",
+  "version": "2.0.0",
+  "description": "Evaluator-optimizer loop plugin for OpenClaw — three-layer quality gates (structural checks, pattern matching, LLM-as-Judge) that enforce agent output quality at every phase boundary.",
+  "author": "Anton Yezhov",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZpokenWeb3/ZpokenClaw"
+  },
+  "homepage": "https://github.com/ZpokenWeb3/ZpokenClaw#readme",
+  "bugs": {
+    "url": "https://github.com/ZpokenWeb3/ZpokenClaw/issues"
+  },
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "ai-agent",
+    "evaluation",
+    "quality-gate",
+    "llm-as-judge",
+    "eval-loop",
+    "hallucination-detection",
+    "agent-orchestration"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "files": [
+    "*.ts",
+    "tools/",
+    "hooks/",
+    "commands/",
+    "services/",
+    "openclaw.plugin.json",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.48"
+  }
+}

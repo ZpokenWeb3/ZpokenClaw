@@ -1,0 +1,324 @@
+/**
+ * task_eval and task_clear agent tools — v2.
+ *
+ * Changes from v1:
+ * - task_eval phase=1 sets ownerSessionKey from context
+ * - Clears lastBlocked on successful eval
+ * - Improved feedback messages
+ */
+
+import { Type } from "@sinclair/typebox";
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
+import { evaluate } from "../eval-engine.js";
+import { runPhaseCheck } from "../phase-checks.js";
+import { judgeSemantic, type JudgeConfig } from "../llm-judge.js";
+import {
+  readState,
+  writeState,
+  clearState,
+  createInitialState,
+  type Criterion,
+} from "../state.js";
+
+// Phases where Layer 2 (final output criteria) is evaluated
+const DATA_PHASES = new Set([3, 4, 6]);
+
+export function registerTaskEvalTools(api: OpenClawPluginApi, maxIterations: number, judgeConfig: JudgeConfig) {
+  // =========================================================================
+  // task_eval — main evaluation gate
+  // =========================================================================
+  api.registerTool({
+    name: "task_eval",
+    label: "Task Evaluator",
+    description: `Evaluator-optimizer gate. Call at every phase boundary to validate output.
+
+Phase 1 (PLAN): Pass original_request and criteria to initialize evaluation state.
+Phases 2-4: Pass phase output_summary for validation.
+Phase 6 (COMMIT): Final validation — clears state on PASS.
+
+Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries per phase.`,
+    parameters: Type.Object({
+      phase: Type.Number({
+        description: "Current phase number (0-6)",
+        minimum: 0,
+        maximum: 6,
+      }),
+      original_request: Type.Optional(Type.String({
+        description: "The user's original request (required on Phase 1)",
+      })),
+      criteria: Type.Optional(Type.Array(Type.Object({
+        id: Type.String({ description: "Short criterion identifier" }),
+        text: Type.String({ description: "Human-readable criterion description" }),
+        pattern: Type.Optional(Type.String({ description: "Regex pattern to match in output" })),
+        keywords: Type.Optional(Type.Array(Type.String({
+          description: "Keywords that must all be present",
+        }))),
+        required: Type.Optional(Type.Boolean({
+          description: "If false, failure is a warning not a block. Default: true",
+        })),
+        semantic: Type.Optional(Type.Boolean({
+          description: "If true, this criterion is evaluated by LLM judge for semantic quality (hallucination detection, factual grounding, completeness) — not just pattern/keyword matching",
+        })),
+      }), {
+        description: "Success criteria (required on Phase 1, optional later to update)",
+      })),
+      output_summary: Type.String({
+        description: "Summary of phase output — the text to evaluate against criteria",
+      }),
+      iteration: Type.Optional(Type.Number({
+        description: "Current iteration count (default: auto-tracked)",
+      })),
+    }),
+
+    async execute(_toolCallId, params, toolCtx) {
+      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const sessionKey = (toolCtx as any)?.sessionKey ?? "";
+
+      let state = readState(workspaceDir);
+
+      // Phase 1 initialization
+      if (params.phase === 1 && params.criteria && params.criteria.length > 0) {
+        const criteria: Criterion[] = params.criteria.map(c => ({
+          id: c.id,
+          text: c.text,
+          pattern: c.pattern,
+          keywords: c.keywords,
+          required: c.required ?? true,
+          semantic: c.semantic ?? false,
+          status: "pending" as const,
+        }));
+
+        state = createInitialState(
+          params.original_request ?? "(not provided)",
+          criteria,
+          maxIterations,
+          sessionKey,
+        );
+        writeState(workspaceDir, state);
+      }
+
+      // Criteria updates on later phases
+      if (params.phase > 1 && params.criteria && params.criteria.length > 0 && state) {
+        state.criteria = params.criteria.map(c => ({
+          id: c.id,
+          text: c.text,
+          pattern: c.pattern,
+          keywords: c.keywords,
+          required: c.required ?? true,
+          semantic: c.semantic ?? false,
+          status: "pending" as const,
+        }));
+        writeState(workspaceDir, state);
+      }
+
+      // No state — can't evaluate
+      if (!state || !state.active) {
+        return {
+          content: [{
+            type: "text" as const,
+            text: "⚠️ EVAL: No active task state. Call task_eval with phase=1, original_request, and criteria to initialize.",
+          }],
+          details: { verdict: "ERROR", reason: "no_state" },
+        };
+      }
+
+      // Update phase
+      state.phase = params.phase;
+
+      // Track iterations
+      const phaseKey = `phase${params.phase}`;
+      state.iterations[phaseKey] = (state.iterations[phaseKey] ?? 0) + 1;
+      const currentIteration = state.iterations[phaseKey];
+
+      // Max iterations exceeded
+      if (currentIteration > state.maxIterations) {
+        state.lastEvalAt = new Date().toISOString();
+        writeState(workspaceDir, state);
+
+        return {
+          content: [{
+            type: "text" as const,
+            text: `🛑 EVAL ESCALATE: Phase ${params.phase} exceeded ${state.maxIterations} iterations. STOP and escalate to user.\n\nOriginal request: ${state.originalRequest}\nUnmet: ${state.criteria.filter(c => c.status !== "pass").map(c => c.text).join("; ")}`,
+          }],
+          details: { verdict: "ESCALATE", iteration: currentIteration, maxIterations: state.maxIterations },
+        };
+      }
+
+      // =====================================================================
+      // Layer 1: Phase-specific structural checks
+      // =====================================================================
+      const phaseCheck = runPhaseCheck(params.phase, params.output_summary, state);
+      const layer1Pass = phaseCheck === null || phaseCheck.pass;
+      const layer1Issues = phaseCheck?.issues ?? [];
+
+      // =====================================================================
+      // Layer 2: Output criteria matching (data phases: 3, 4, 6)
+      // =====================================================================
+      let layer2Pass = true;
+      let layer2Failures: string[] = [];
+      let layer2Results: string[] = [];
+
+      if (DATA_PHASES.has(params.phase)) {
+        const evalResult = evaluate(params.output_summary, state.criteria);
+        layer2Pass = evalResult.verdict === "PASS";
+        layer2Failures = evalResult.failures;
+
+        for (const r of evalResult.results) {
+          const existing = state.criteria.find(c => c.id === r.id);
+          if (existing) existing.status = r.status;
+        }
+
+        layer2Results = evalResult.results.map(r =>
+          `  ${r.status === "pass" ? "✅" : "❌"} [${r.id}] ${r.text}`
+        );
+      }
+
+      // =====================================================================
+      // Layer 3: LLM Judge — semantic evaluation (data phases, after L1+L2 pass)
+      // =====================================================================
+      let layer3Pass = true;
+      let layer3Failures: string[] = [];
+      let layer3Results: string[] = [];
+      let layer3Error: string | undefined;
+
+      const hasSemanticCriteria = state.criteria.some(c => c.semantic);
+
+      if (DATA_PHASES.has(params.phase) && layer1Pass && layer2Pass && hasSemanticCriteria) {
+        const verdict = await judgeSemantic(
+          state.originalRequest,
+          state.criteria,
+          params.output_summary,
+          judgeConfig,
+        );
+
+        layer3Pass = verdict.pass;
+        layer3Failures = verdict.failures;
+        layer3Error = verdict.error;
+
+        // Store verdict for /loop visibility
+        state.lastJudgeVerdict = {
+          pass: verdict.pass,
+          results: verdict.results,
+          failures: verdict.failures,
+          timestamp: new Date().toISOString(),
+          error: verdict.error,
+        };
+
+        layer3Results = verdict.results.map(r =>
+          `  ${r.met ? "✅" : "❌"} [${r.id}] ${r.reason} (confidence: ${r.confidence.toFixed(2)})`
+        );
+      }
+
+      state.lastEvalAt = new Date().toISOString();
+
+      // =====================================================================
+      // Combined verdict
+      // =====================================================================
+      const overallPass = layer1Pass && layer2Pass && layer3Pass;
+
+      if (overallPass) {
+        state.lastEvalFailed = false;
+        state.lastEvalFailureReasons = [];
+        state.lastEvalPhase = params.phase;
+        // Clear any blocked message on successful eval
+        state.lastBlocked = undefined;
+      } else {
+        const allFailures = [...layer1Issues, ...layer2Failures, ...layer3Failures];
+        state.lastEvalFailed = true;
+        state.lastEvalFailureReasons = allFailures;
+        state.lastEvalPhase = params.phase;
+      }
+
+      writeState(workspaceDir, state);
+
+      // Phase 6 + pass → clear state entirely
+      if (params.phase === 6 && overallPass) {
+        clearState(workspaceDir);
+      }
+
+      if (overallPass) {
+        const parts = [`✅ EVAL PASS (Phase ${params.phase}, iteration ${currentIteration}/${state.maxIterations})`];
+        if (layer2Results.length > 0) {
+          parts.push(`\nCriteria:\n${layer2Results.join("\n")}`);
+        }
+        if (phaseCheck && !phaseCheck.issues.length) {
+          parts.push("\nPhase checks: passed.");
+        }
+        if (layer3Results.length > 0) {
+          parts.push(`\nSemantic judge: ✅ All semantic criteria verified.\n${layer3Results.join("\n")}`);
+        } else if (layer3Error && layer3Error !== "judge_disabled") {
+          parts.push(`\n⚠️ Semantic judge unavailable (${layer3Error}). Proceeding with pattern-only evaluation.`);
+        }
+        parts.push("\n→ Proceed to next phase or deliver to user.");
+
+        return {
+          content: [{ type: "text" as const, text: parts.join("\n") }],
+          details: { verdict: "PASS", iteration: currentIteration },
+        };
+      }
+
+      // FAIL
+      const parts = [`❌ EVAL FAIL (Phase ${params.phase}, iteration ${currentIteration}/${state.maxIterations})`];
+
+      if (layer1Issues.length > 0) {
+        parts.push(`\nPhase ${params.phase} structural issues:`);
+        for (const issue of layer1Issues) parts.push(`  ⚠️ ${issue}`);
+      }
+      if (layer2Failures.length > 0) {
+        parts.push(`\nOutput criteria not met:`);
+        for (const f of layer2Failures) parts.push(`  ❌ ${f}`);
+        if (layer2Results.length > 0) {
+          parts.push(`\nFull criteria:\n${layer2Results.join("\n")}`);
+        }
+      }
+      if (layer3Failures.length > 0) {
+        parts.push(`\nSemantic judge failures:`);
+        for (const f of layer3Failures) parts.push(`  ❌ ${f}`);
+        if (layer3Results.length > 0) {
+          parts.push(`\nJudge details:\n${layer3Results.join("\n")}`);
+        }
+      }
+
+      parts.push(`\n→ Fix the above and call task_eval again. Do NOT deliver to user until PASS.`);
+
+      return {
+        content: [{ type: "text" as const, text: parts.join("\n") }],
+        details: { verdict: "FAIL", iteration: currentIteration, layer1Issues, layer2Failures },
+      };
+    },
+  });
+
+  // =========================================================================
+  // task_clear — manual state cleanup
+  // =========================================================================
+  api.registerTool({
+    name: "task_clear",
+    label: "Clear Task State",
+    description: "Clear the active task evaluation state. Use when a task is complete, abandoned, or the eval loop is not needed.",
+    parameters: Type.Object({
+      reason: Type.Optional(Type.String({ description: "Why the task state is being cleared" })),
+    }),
+
+    async execute(_toolCallId, params) {
+      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const state = readState(workspaceDir);
+
+      if (!state) {
+        return {
+          content: [{ type: "text" as const, text: "No active task state to clear." }],
+          details: { cleared: false },
+        };
+      }
+
+      clearState(workspaceDir);
+
+      return {
+        content: [{
+          type: "text" as const,
+          text: `Task state cleared. Original request: "${state.originalRequest}". Reason: ${params.reason ?? "not specified"}`,
+        }],
+        details: { cleared: true, originalRequest: state.originalRequest },
+      };
+    },
+  });
+}
