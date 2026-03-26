@@ -28,6 +28,125 @@ That's it. The plugin activates automatically — the agent calls `task_eval` at
 
 ---
 
+## Getting Started
+
+### Prerequisites
+
+- **[OpenClaw](https://openclaw.ai) v2026.2+** installed and running (`openclaw gateway status` should show `running`)
+- **At least one LLM provider** configured in your `openclaw.json` under `models.providers` (Claude, OpenAI, Ollama, llama.cpp — anything with an API endpoint)
+- **Node.js 18+** (ships with OpenClaw)
+
+### Step 1: Install the plugin
+
+```bash
+git clone https://github.com/ZpokenWeb3/ZpokenClaw.git ~/.openclaw/extensions/zpokenclaw
+cd ~/.openclaw/extensions/zpokenclaw
+npm install
+```
+
+### Step 2: Enable in your config
+
+Add the plugin entry to your `openclaw.json`:
+
+```jsonc
+{
+  "plugins": {
+    "entries": {
+      "zpokenclaw": {
+        "enabled": true
+      }
+    }
+  }
+}
+```
+
+### Step 3: (Optional) Configure the LLM Judge
+
+If you want Layer 3 semantic evaluation, point the judge at one of your configured providers. The judge works best with a **different model** than your main agent — cross-model judging catches blind spots.
+
+```jsonc
+{
+  "plugins": {
+    "entries": {
+      "zpokenclaw": {
+        "enabled": true,
+        "config": {
+          "judgeProvider": "your-provider-key",
+          "judgeModel": "your-model-id"
+        }
+      }
+    }
+  }
+}
+```
+
+`judgeProvider` is the key from your `models.providers` section. The plugin auto-detects the API format (OpenAI-compatible or Anthropic) from the provider's `api` field.
+
+If you skip this step, the judge is still enabled by default — it just won't activate until you define criteria with `semantic: true`.
+
+### Step 4: Restart the gateway
+
+```bash
+openclaw gateway restart
+```
+
+Check the logs to confirm the plugin loaded:
+
+```
+zpokenclaw v2: loaded (mode=strict, maxIter=2, judge=your-model-id)
+zpokenclaw v2: before_prompt_build hook registered
+zpokenclaw v2: message_sending hook registered (mode=strict)
+...
+```
+
+### Step 5: Test with a task
+
+Send your agent a non-trivial task. The plugin will remind the agent to define criteria and use `task_eval`. To verify it's working, use the `/loop` command in chat to see the eval state:
+
+```
+/loop
+```
+
+If no eval loop is active, the plugin is in passive mode — it will prompt the agent to use eval gates on complex tasks via the `before_prompt_build` hook.
+
+### Step 6: Define your first criteria
+
+The agent defines criteria when calling `task_eval(phase=1)`. Here's what a good set looks like:
+
+```jsonc
+[
+  // Pattern-based: "does the output contain a URL?"
+  { "id": "has-source", "text": "Includes source URLs", "pattern": "https?://" },
+
+  // Keyword-based: "does it cover the right topics?"
+  { "id": "covers-pricing", "text": "Mentions pricing info", "keywords": ["price", "cost", "$"] },
+
+  // Semantic: "is the data real, not hallucinated?"
+  { "id": "factual", "text": "Data is factually grounded", "semantic": true },
+
+  // Optional: nice-to-have, won't block delivery
+  { "id": "formatting", "text": "Uses structured markdown", "keywords": ["##", "- "], "required": false }
+]
+```
+
+**Rules of thumb:**
+- Use `pattern` for structural checks (URLs, numbers, code blocks)
+- Use `keywords` for topic coverage (all keywords must appear)
+- Use `semantic: true` for quality judgments that need an LLM
+- Use `required: false` for nice-to-haves that shouldn't block delivery
+
+### Switching enforcement modes
+
+Start with `"audit"` mode to see what the plugin would catch without blocking anything:
+
+```jsonc
+{ "config": { "mode": "audit" } }
+```
+
+Once you're confident, switch to `"soft"` (warnings appended to messages) or `"strict"` (messages blocked until criteria are met).
+
+---
+
 ## Why
 
 LLM agents are confident liars. They'll tell you a task is done when it isn't, cite URLs that don't exist, and summarize data they never fetched. Prompt engineering helps, but it's not enforceable — the agent can ignore instructions when context gets long.
