@@ -8,11 +8,27 @@
  * - capturedModel/capturedProvider (from llm_input hook, for sub-agent model injection)
  */
 
+// ── Context-loading tool names ───────────────────────────────────────
+
+/** Tools that count as "loading context" — if the agent called any of these,
+ *  it demonstrated context awareness before responding. */
+const CONTEXT_TOOLS = new Set([
+  // Memory / workspace
+  "memory_search", "memory_get", "memory_list",
+  // File system
+  "read_file", "find_file", "list_files", "search_files",
+  // Web / external
+  "web_search", "browser_navigate", "browser", "fetch_url",
+  // Shell-based search (tracked separately in after_tool_call)
+]);
+
 // ── Per-turn flags (reset every turn) ───────────────────────────────
 
 let _memorySearchCalled = false;
 let _autoSearchDone = false;
+let _autoSearchHadResults = false;
 let _sideConversation = false;
+let _contextToolsCalled = new Set<string>();
 
 // ── Persistent across turns (reset only explicitly) ─────────────────
 
@@ -51,15 +67,18 @@ function similarity(a: string, b: string): number {
 export function resetTurnState(): void {
   _memorySearchCalled = false;
   _autoSearchDone = false;
+  _autoSearchHadResults = false;
   _sideConversation = false;
+  _contextToolsCalled = new Set();
 }
 
 export function markMemorySearchCalled(): void {
   _memorySearchCalled = true;
 }
 
-export function markAutoSearchDone(): void {
+export function markAutoSearchDone(hadResults: boolean): void {
   _autoSearchDone = true;
+  _autoSearchHadResults = hadResults;
 }
 
 export function markSideConversation(): void {
@@ -70,9 +89,42 @@ export function isSideConversation(): boolean {
   return _sideConversation;
 }
 
-/** True if context was loaded by any means */
+/**
+ * Track a context-loading tool call.
+ * Called from after_tool_call hook when the agent uses a tool that loads context.
+ */
+export function markContextToolCalled(toolName: string): void {
+  _contextToolsCalled.add(toolName);
+}
+
+/**
+ * Check if a tool name is a known context-loading tool.
+ */
+export function isContextTool(toolName: string): boolean {
+  return CONTEXT_TOOLS.has(toolName);
+}
+
+/**
+ * True if meaningful context was loaded by any means:
+ * - Auto-search found results (not just ran — actually returned matches)
+ * - Agent explicitly called memory_search
+ * - Agent called any context-loading tool (read_file, web_search, etc.)
+ * - Agent used exec with search-like commands (tracked as context tool)
+ */
 export function wasContextLoaded(): boolean {
-  return _memorySearchCalled || _autoSearchDone;
+  if (_memorySearchCalled) return true;
+  if (_autoSearchHadResults) return true;
+  if (_contextToolsCalled.size > 0) return true;
+  return false;
+}
+
+/** Get summary of what context was loaded (for diagnostics) */
+export function getContextSummary(): string {
+  const sources: string[] = [];
+  if (_autoSearchHadResults) sources.push("auto-search");
+  if (_memorySearchCalled) sources.push("memory_search");
+  for (const t of _contextToolsCalled) sources.push(t);
+  return sources.length > 0 ? sources.join(", ") : "none";
 }
 
 // ── Model capture (from llm_input hook) ─────────────────────────────

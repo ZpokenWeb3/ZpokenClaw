@@ -18,6 +18,7 @@ import { quickCheck } from "../eval-engine.js";
 import { readState, writeState, isOwnerSession } from "../state.js";
 import {
   wasContextLoaded,
+  getContextSummary,
   recordOutboundMessage,
   isRepetition,
   isSideConversation,
@@ -86,20 +87,20 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       }
 
       // ================================================================
-      // Gate 1: Memory search enforcement (always active)
+      // Gate 1: Context awareness enforcement (always active)
       // ================================================================
       if (isSubstantiveReply(content) && !wasContextLoaded()) {
-        const warning = `\n\n⚠️ [eval-loop] This reply was sent without loading context first. Information may be incomplete.`;
+        const warning = `\n\n⚠️ [eval-loop] This reply was sent without loading context first (no memory search, no file reads, no tool-based research). Information may be incomplete or hallucinated.`;
 
         switch (mode) {
           case "strict":
-            api.logger.warn?.("zpokenclaw: Gate 1 BLOCKED — no context loaded");
-            return { content: `⏳ [eval-loop] Loading context before responding...` };
+            api.logger.warn?.("zpokenclaw: Gate 1 BLOCKED — no context loaded (context: " + getContextSummary() + ")");
+            return { content: `⏳ [eval-loop] Loading context before responding — search memory, read workspace files, or gather information first...` };
           case "soft":
-            api.logger.warn?.("zpokenclaw: Gate 1 WARNING — no context loaded");
+            api.logger.warn?.("zpokenclaw: Gate 1 WARNING — no context loaded (context: " + getContextSummary() + ")");
             return { content: content + warning };
           case "audit":
-            api.logger.info?.("zpokenclaw: Gate 1 audit — no context loaded");
+            api.logger.info?.("zpokenclaw: Gate 1 audit — no context loaded (context: " + getContextSummary() + ")");
             break;
         }
       }

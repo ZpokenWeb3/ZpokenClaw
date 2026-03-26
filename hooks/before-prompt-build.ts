@@ -70,8 +70,9 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         const memoryContext = searchMemoryFiles(workspaceDir, prompt);
         if (memoryContext) {
           parts.push(memoryContext);
-          markAutoSearchDone();
         }
+        // Mark auto-search as done, but distinguish whether it found results
+        markAutoSearchDone(!!memoryContext);
       }
 
       // ================================================================
