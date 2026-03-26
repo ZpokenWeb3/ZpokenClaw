@@ -1,6 +1,6 @@
 {
-  "id": "oc12-eval-loop",
-  "name": "OC12 Evaluator-Optimizer Loop v2",
+  "id": "zpokenclaw",
+  "name": "ZpokenClaw Evaluator-Optimizer Loop v2",
   "description": "Enforces evaluator-optimizer loops with session-scoped state, orchestrator pattern, side-conversation handling, replace-not-cancel gates, model propagation, loop commands, and health monitoring.",
   "version": "2.0.0",
   "configSchema": {

@@ -12,12 +12,12 @@ An [OpenClaw](https://openclaw.ai) plugin that enforces evaluator-optimizer loop
 ## Quick Start
 
 ```bash
-cp -r oc12-eval-loop ~/.openclaw/extensions/
+cp -r zpokenclaw ~/.openclaw/extensions/
 ```
 
 ```jsonc
 // openclaw.json
-{ "plugins": { "entries": { "oc12-eval-loop": { "enabled": true } } } }
+{ "plugins": { "entries": { "zpokenclaw": { "enabled": true } } } }
 ```
 
 ```bash
@@ -143,7 +143,7 @@ All settings are optional. Defaults work out of the box.
 {
   "plugins": {
     "entries": {
-      "oc12-eval-loop": {
+      "zpokenclaw": {
         "enabled": true,
         "config": {
           // Enforcement: "strict" (block), "soft" (warn), "audit" (log only)
@@ -245,7 +245,7 @@ Alerts after 2 consecutive failures. Configurable via `getDefaultChecks()`.
 ## Project Structure
 
 ```
-oc12-eval-loop/
+zpokenclaw/
 ├── index.ts                     Entry point — registers everything
 ├── state.ts                     Task state persistence
 ├── eval-engine.ts               Layer 2: regex/keyword engine

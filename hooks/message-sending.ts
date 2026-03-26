@@ -80,7 +80,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         // No active eval loop for a substantial response — append soft warning
         if (mode === "strict" || mode === "soft") {
           const warning = `\n\n💡 _[eval-loop] This response was not validated against success criteria. Consider if task_eval should have been used._`;
-          api.logger.info?.("oc12-eval-loop: Gate 0 — long response without eval state");
+          api.logger.info?.("zpokenclaw: Gate 0 — long response without eval state");
           return { content: content + warning };
         }
       }
@@ -93,13 +93,13 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
         switch (mode) {
           case "strict":
-            api.logger.warn?.("oc12-eval-loop: Gate 1 BLOCKED — no context loaded");
+            api.logger.warn?.("zpokenclaw: Gate 1 BLOCKED — no context loaded");
             return { content: `⏳ [eval-loop] Loading context before responding...` };
           case "soft":
-            api.logger.warn?.("oc12-eval-loop: Gate 1 WARNING — no context loaded");
+            api.logger.warn?.("zpokenclaw: Gate 1 WARNING — no context loaded");
             return { content: content + warning };
           case "audit":
-            api.logger.info?.("oc12-eval-loop: Gate 1 audit — no context loaded");
+            api.logger.info?.("zpokenclaw: Gate 1 audit — no context loaded");
             break;
         }
       }
@@ -114,13 +114,13 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
           switch (mode) {
             case "strict":
-              api.logger.warn?.(`oc12-eval-loop: Gate 2 BLOCKED — repetition (${rep.count}x)`);
+              api.logger.warn?.(`zpokenclaw: Gate 2 BLOCKED — repetition (${rep.count}x)`);
               return { content: `🔄 [eval-loop] Loop detected — switching approach...` };
             case "soft":
-              api.logger.warn?.(`oc12-eval-loop: Gate 2 WARNING — repetition (${rep.count}x)`);
+              api.logger.warn?.(`zpokenclaw: Gate 2 WARNING — repetition (${rep.count}x)`);
               return { content: content + warning };
             case "audit":
-              api.logger.info?.(`oc12-eval-loop: Gate 2 audit — repetition (${rep.count}x)`);
+              api.logger.info?.(`zpokenclaw: Gate 2 audit — repetition (${rep.count}x)`);
               break;
           }
         }
@@ -136,7 +136,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       if (state.skipGate) {
         state.skipGate = false;
         writeState(workspaceDir, state);
-        api.logger.info?.("oc12-eval-loop: Gate 3 — skip override active, passing through");
+        api.logger.info?.("zpokenclaw: Gate 3 — skip override active, passing through");
         return;
       }
 
@@ -154,7 +154,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         case "strict": {
           // REPLACE, don't cancel — save original for recovery
           api.logger.warn?.(
-            `oc12-eval-loop: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
           );
           state.lastBlocked = {
             content: content.slice(0, 5000), // Cap at 5KB
@@ -170,19 +170,19 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         }
         case "soft":
           api.logger.warn?.(
-            `oc12-eval-loop: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
           );
           return {
             content: content + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
           };
         case "audit":
           api.logger.info?.(
-            `oc12-eval-loop: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
           );
           return;
       }
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: message_sending error (failing open): ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: message_sending error (failing open): ${String(err)}`);
     }
   });
 }

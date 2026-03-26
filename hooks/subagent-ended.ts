@@ -36,17 +36,17 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
 
       if (outcome === "error" || outcome === "timeout" || outcome === "killed") {
         api.logger.warn?.(
-          `oc12-eval-loop: sub-agent ${childKey} ended with ${outcome}` +
+          `zpokenclaw: sub-agent ${childKey} ended with ${outcome}` +
           (reason ? `: ${reason}` : "")
         );
       } else {
         api.logger.info?.(
-          `oc12-eval-loop: sub-agent ${childKey} completed (${outcome})` +
+          `zpokenclaw: sub-agent ${childKey} completed (${outcome})` +
           (duration ? ` in ${duration}ms` : "")
         );
       }
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: subagent_ended error: ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: subagent_ended error: ${String(err)}`);
     }
   });
 }

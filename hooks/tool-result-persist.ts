@@ -63,7 +63,7 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
         };
       }
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: tool_result_persist error: ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: tool_result_persist error: ${String(err)}`);
     }
   });
 }

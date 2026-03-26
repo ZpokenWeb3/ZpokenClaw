@@ -21,7 +21,7 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
         const rep = isRepeatedError(resultStr);
         if (rep.repeated) {
           api.logger.warn?.(
-            `oc12-eval-loop: ERROR LOOP DETECTED — same error seen ${rep.count} times. ` +
+            `zpokenclaw: ERROR LOOP DETECTED — same error seen ${rep.count} times. ` +
             `Agent should try a different approach or escalate.`
           );
         }
