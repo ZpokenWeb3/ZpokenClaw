@@ -9,6 +9,11 @@
 
 import { readFileSync, writeFileSync, unlinkSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import {
+  registryExists,
+  getActiveTaskState,
+  setActiveTaskState,
+} from "./task-registry.js";
 
 export interface Criterion {
   id: string;
@@ -101,36 +106,75 @@ function statePath(workspaceDir: string): string {
   return join(workspaceDir, STATE_FILE);
 }
 
-export function readState(workspaceDir: string): TaskState | null {
+/** Backfill fields added in hardening phase (legacy state migration). */
+function backfillState(state: TaskState): TaskState {
+  if (!state.judgeCircuit) {
+    state.judgeCircuit = { consecutiveFailures: 0, circuitOpen: false };
+  }
+  if (!state.pendingEscalations) {
+    state.pendingEscalations = [];
+  }
+  if (!state.lastActivityAt) {
+    state.lastActivityAt = state.lastEvalAt ?? state.createdAt ?? new Date().toISOString();
+  }
+  return state;
+}
+
+/**
+ * Read task state. Routes through task-registry.json when it exists,
+ * falls back to .task_state.json for single-task backward compat.
+ *
+ * The optional sessionKey parameter is used for multi-task routing.
+ * Most callers don't have it — they get the single-task fallback.
+ */
+export function readState(workspaceDir: string, sessionKey?: string): TaskState | null {
+  // Multi-task path: task-registry.json exists
+  if (registryExists(workspaceDir) && sessionKey) {
+    const state = getActiveTaskState(workspaceDir, sessionKey);
+    return state ? backfillState(state) : null;
+  }
+
+  // Single-task path: .task_state.json (backward compat)
   const p = statePath(workspaceDir);
   if (!existsSync(p)) return null;
   try {
     const raw = readFileSync(p, "utf-8");
     const state = JSON.parse(raw) as TaskState;
-    // Backfill fields added in hardening phase (legacy state migration)
-    if (!state.judgeCircuit) {
-      state.judgeCircuit = { consecutiveFailures: 0, circuitOpen: false };
-    }
-    if (!state.pendingEscalations) {
-      state.pendingEscalations = [];
-    }
-    if (!state.lastActivityAt) {
-      state.lastActivityAt = state.lastEvalAt ?? state.createdAt ?? new Date().toISOString();
-    }
-    return state;
+    return backfillState(state);
   } catch {
     return null;
   }
 }
 
-export function writeState(workspaceDir: string, state: TaskState): void {
+/**
+ * Write task state. Routes through task-registry when it exists.
+ */
+export function writeState(workspaceDir: string, state: TaskState, sessionKey?: string): void {
+  // Multi-task path
+  if (registryExists(workspaceDir) && sessionKey && state.ownerSessionKey) {
+    setActiveTaskState(workspaceDir, state.ownerSessionKey, state);
+    return;
+  }
+
+  // Single-task path
   const p = statePath(workspaceDir);
   const tmp = p + ".tmp";
   writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
-  renameSync(tmp, p); // Atomic swap — no corrupt state on crash
+  renameSync(tmp, p);
 }
 
-export function clearState(workspaceDir: string): void {
+export function clearState(workspaceDir: string, sessionKey?: string): void {
+  // Multi-task: mark task inactive (don't delete from registry)
+  if (registryExists(workspaceDir) && sessionKey) {
+    const state = getActiveTaskState(workspaceDir, sessionKey);
+    if (state) {
+      state.active = false;
+      setActiveTaskState(workspaceDir, sessionKey, state);
+    }
+    return;
+  }
+
+  // Single-task
   const p = statePath(workspaceDir);
   if (existsSync(p)) {
     try { unlinkSync(p); } catch { /* ignore */ }
