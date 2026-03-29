@@ -7,7 +7,7 @@
  * - subagentResults: tracks sub-agent completion outcomes
  */
 
-import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 export interface Criterion {
@@ -32,6 +32,29 @@ export interface SubagentOutcome {
   outcome: string;       // ok | error | timeout | killed | reset | deleted
   reason?: string;
   duration?: number;
+  timestamp: string;
+}
+
+export interface JudgeCircuit {
+  consecutiveFailures: number;
+  circuitOpen: boolean;
+  openedAt?: string;
+  halfOpenAfter?: string;     // Try again after 5 min
+}
+
+export interface EscalationEntry {
+  id: string;
+  type: "judge_unreliable" | "subagent_failed" | "error_loop" | "service_down" | "task_stalled";
+  summary: string;
+  timestamp: string;
+  delivered: boolean;
+}
+
+export interface SubagentFailure {
+  childSessionKey: string;
+  outcome: string;
+  reason?: string;
+  retryCount: number;
   timestamp: string;
 }
 
@@ -62,6 +85,14 @@ export interface TaskState {
     timestamp: string;
     error?: string;
   };
+  // Circuit breaker for judge failures (Gap #1)
+  judgeCircuit: JudgeCircuit;
+  // Escalation queue — delivered via message_sending hook (Gaps #1-4)
+  pendingEscalations: EscalationEntry[];
+  // Last sub-agent failure with retry tracking (Gap #2)
+  lastSubagentFailure?: SubagentFailure;
+  // Timestamp of last activity (for stall detection)
+  lastActivityAt: string;
 }
 
 const STATE_FILE = ".task_state.json";
@@ -75,7 +106,18 @@ export function readState(workspaceDir: string): TaskState | null {
   if (!existsSync(p)) return null;
   try {
     const raw = readFileSync(p, "utf-8");
-    return JSON.parse(raw) as TaskState;
+    const state = JSON.parse(raw) as TaskState;
+    // Backfill fields added in hardening phase (legacy state migration)
+    if (!state.judgeCircuit) {
+      state.judgeCircuit = { consecutiveFailures: 0, circuitOpen: false };
+    }
+    if (!state.pendingEscalations) {
+      state.pendingEscalations = [];
+    }
+    if (!state.lastActivityAt) {
+      state.lastActivityAt = state.lastEvalAt ?? state.createdAt ?? new Date().toISOString();
+    }
+    return state;
   } catch {
     return null;
   }
@@ -83,7 +125,9 @@ export function readState(workspaceDir: string): TaskState | null {
 
 export function writeState(workspaceDir: string, state: TaskState): void {
   const p = statePath(workspaceDir);
-  writeFileSync(p, JSON.stringify(state, null, 2), "utf-8");
+  const tmp = p + ".tmp";
+  writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
+  renameSync(tmp, p); // Atomic swap — no corrupt state on crash
 }
 
 export function clearState(workspaceDir: string): void {
@@ -91,6 +135,21 @@ export function clearState(workspaceDir: string): void {
   if (existsSync(p)) {
     try { unlinkSync(p); } catch { /* ignore */ }
   }
+}
+
+/** Add an escalation entry to state. Caller must writeState() after. */
+export function addEscalation(
+  state: TaskState,
+  type: EscalationEntry["type"],
+  summary: string,
+): void {
+  const id = `${type}-${Date.now()}`;
+  state.pendingEscalations.push({ id, type, summary, timestamp: new Date().toISOString(), delivered: false });
+}
+
+/** Touch lastActivityAt — call on any meaningful agent action. */
+export function touchActivity(state: TaskState): void {
+  state.lastActivityAt = new Date().toISOString();
 }
 
 /**
@@ -111,6 +170,7 @@ export function createInitialState(
   maxIterations: number,
   ownerSessionKey: string,
 ): TaskState {
+  const now = new Date().toISOString();
   return {
     active: true,
     ownerSessionKey,
@@ -120,7 +180,10 @@ export function createInitialState(
     iterations: {},
     maxIterations,
     subagentResults: {},
-    createdAt: new Date().toISOString(),
+    createdAt: now,
     lastEvalAt: null,
+    judgeCircuit: { consecutiveFailures: 0, circuitOpen: false },
+    pendingEscalations: [],
+    lastActivityAt: now,
   };
 }

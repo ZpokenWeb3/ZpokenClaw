@@ -29,7 +29,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
         if (model && provider) {
           params.model = `${provider}/${model}`;
           modified = true;
-          api.logger.info?.(`zpokenclaw: injecting session model into spawn: ${params.model}`);
+          api.logger.info?.(`oc12-eval-loop: injecting session model into spawn: ${params.model}`);
         }
       }
 
@@ -39,7 +39,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
       if (params.mode !== "run") {
         params.mode = "run";
         modified = true;
-        api.logger.info?.("zpokenclaw: enforcing mode=run for sub-agent spawn");
+        api.logger.info?.("oc12-eval-loop: enforcing mode=run for sub-agent spawn");
       }
 
       // =================================================================
@@ -74,7 +74,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
 
                 params.task = `${task}\n\nIMPORTANT — Your output MUST include the following:\n${requirements}\n\nReturn these specific data points in your response. If you cannot find the data, explicitly state what is missing and why.`;
                 modified = true;
-                api.logger.info?.(`zpokenclaw: injected ${unmetCriteria.length} criteria into spawn task`);
+                api.logger.info?.(`oc12-eval-loop: injected ${unmetCriteria.length} criteria into spawn task`);
               }
             }
           }
@@ -85,7 +85,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
         return { params };
       }
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: before_tool_call error: ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: before_tool_call error: ${String(err)}`);
     }
   });
 }

@@ -11,6 +11,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { evaluate } from "../eval-engine.js";
 import { readState, isOwnerSession } from "../state.js";
+import { getErrorLoopBroken } from "../turn-state.js";
 
 export function registerToolResultPersistHook(api: OpenClawPluginApi) {
   api.on("tool_result_persist", (event, ctx) => {
@@ -24,6 +25,23 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
 
       // Skip our own tools
       if (toolName === "task_eval" || toolName === "task_clear") return;
+
+      // ── Error loop breaker (Gap #3) — append to persisted exec result ──
+      const errorLoop = getErrorLoopBroken();
+      if (errorLoop.broken && toolName === "exec") {
+        const message = event.message;
+        if (message) {
+          const breakerText = `\n\n[ERROR LOOP BROKEN] Same error ${errorLoop.count} times. You MUST try a COMPLETELY DIFFERENT approach. ` +
+            `Do NOT retry the same command. (1) Use a different tool (2) Change the approach entirely ` +
+            `(3) Escalate to user with what you've tried.`;
+          const content = (message as any).content;
+          if (typeof content === "string") {
+            return { message: { ...message, content: content + breakerText } as any };
+          } else if (Array.isArray(content)) {
+            return { message: { ...message, content: [...content, { type: "text", text: breakerText }] } as any };
+          }
+        }
+      }
 
       const state = readState(workspaceDir);
       if (!state?.active || !state.criteria || state.criteria.length === 0) return;
@@ -63,7 +81,7 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
         };
       }
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: tool_result_persist error: ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: tool_result_persist error: ${String(err)}`);
     }
   });
 }

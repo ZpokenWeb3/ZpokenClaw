@@ -29,6 +29,8 @@ let _autoSearchDone = false;
 let _autoSearchHadResults = false;
 let _sideConversation = false;
 let _contextToolsCalled = new Set<string>();
+let _errorLoopBroken = false;
+let _errorLoopCount = 0;
 
 // ── Persistent across turns (reset only explicitly) ─────────────────
 
@@ -70,6 +72,8 @@ export function resetTurnState(): void {
   _autoSearchHadResults = false;
   _sideConversation = false;
   _contextToolsCalled = new Set();
+  _errorLoopBroken = false;
+  _errorLoopCount = 0;
 }
 
 export function markMemorySearchCalled(): void {
@@ -176,4 +180,15 @@ export function isRepeatedError(error: string): { repeated: boolean; count: numb
     if (similarity(fp, prev) > 0.8) count++;
   }
   return { repeated: count >= 2, count };
+}
+
+// ── Error loop breaker (set by after_tool_call, consumed by tool_result_persist + before_prompt_build) ──
+
+export function markErrorLoopBroken(count: number): void {
+  _errorLoopBroken = true;
+  _errorLoopCount = count;
+}
+
+export function getErrorLoopBroken(): { broken: boolean; count: number } {
+  return { broken: _errorLoopBroken, count: _errorLoopCount };
 }

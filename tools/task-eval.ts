@@ -17,6 +17,8 @@ import {
   writeState,
   clearState,
   createInitialState,
+  addEscalation,
+  touchActivity,
   type Criterion,
 } from "../state.js";
 
@@ -184,30 +186,68 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       const hasSemanticCriteria = state.criteria.some(c => c.semantic);
 
       if (DATA_PHASES.has(params.phase) && layer1Pass && layer2Pass && hasSemanticCriteria) {
-        const verdict = await judgeSemantic(
-          state.originalRequest,
-          state.criteria,
-          params.output_summary,
-          judgeConfig,
-        );
+        // Check circuit breaker — skip judge if open (unless half-open window passed)
+        const circuit = state.judgeCircuit;
+        let shouldCallJudge = true;
 
-        layer3Pass = verdict.pass;
-        layer3Failures = verdict.failures;
-        layer3Error = verdict.error;
+        if (circuit.circuitOpen) {
+          const halfOpen = circuit.halfOpenAfter ? new Date(circuit.halfOpenAfter) : null;
+          if (halfOpen && new Date() >= halfOpen) {
+            // Half-open: allow one retry
+            shouldCallJudge = true;
+          } else {
+            shouldCallJudge = false;
+            layer3Error = "judge_circuit_open";
+          }
+        }
 
-        // Store verdict for /loop visibility
-        state.lastJudgeVerdict = {
-          pass: verdict.pass,
-          results: verdict.results,
-          failures: verdict.failures,
-          timestamp: new Date().toISOString(),
-          error: verdict.error,
-        };
+        if (shouldCallJudge) {
+          const verdict = await judgeSemantic(
+            state.originalRequest,
+            state.criteria,
+            params.output_summary,
+            judgeConfig,
+          );
 
-        layer3Results = verdict.results.map(r =>
-          `  ${r.met ? "✅" : "❌"} [${r.id}] ${r.reason} (confidence: ${r.confidence.toFixed(2)})`
-        );
+          // Update circuit breaker based on judge result
+          if (verdict.error && verdict.error !== "judge_disabled") {
+            circuit.consecutiveFailures++;
+            if (circuit.consecutiveFailures >= 3 && !circuit.circuitOpen) {
+              circuit.circuitOpen = true;
+              circuit.openedAt = new Date().toISOString();
+              circuit.halfOpenAfter = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+              addEscalation(state, "judge_unreliable",
+                `LLM judge failed ${circuit.consecutiveFailures} consecutive times. Semantic criteria unverified.`);
+            }
+            layer3Error = verdict.error;
+          } else if (!verdict.error) {
+            // Judge succeeded — reset circuit
+            circuit.consecutiveFailures = 0;
+            circuit.circuitOpen = false;
+            circuit.openedAt = undefined;
+            circuit.halfOpenAfter = undefined;
+          }
+
+          layer3Pass = verdict.pass;
+          layer3Failures = verdict.failures;
+          if (!layer3Error) layer3Error = verdict.error;
+
+          // Store verdict for /loop visibility
+          state.lastJudgeVerdict = {
+            pass: verdict.pass,
+            results: verdict.results,
+            failures: verdict.failures,
+            timestamp: new Date().toISOString(),
+            error: verdict.error,
+          };
+
+          layer3Results = verdict.results.map(r =>
+            `  ${r.met ? "✅" : "❌"} [${r.id}] ${r.reason} (confidence: ${r.confidence.toFixed(2)})`
+          );
+        }
       }
+
+      touchActivity(state);
 
       state.lastEvalAt = new Date().toISOString();
 

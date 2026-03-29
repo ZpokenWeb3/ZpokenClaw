@@ -1,5 +1,11 @@
 /**
- * after_tool_call hook — tracks memory_search usage + error loop detection.
+ * after_tool_call hook — tracks context tools, memory_search, and error loops.
+ *
+ * NOTE: after_tool_call returns void per SDK (line 526 of types.d.ts).
+ * It CANNOT modify tool results. Error loop breaking is done via:
+ * - tool_result_persist (appends breaker text to persisted result)
+ * - before_prompt_build (injects breaker context into next prompt)
+ * State flags set here are consumed by those hooks.
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
@@ -9,7 +15,9 @@ import {
   isContextTool,
   recordError,
   isRepeatedError,
+  markErrorLoopBroken,
 } from "../turn-state.js";
+import { readState, writeState, addEscalation } from "../state.js";
 
 /** Shell commands that indicate context-loading (grep, find, cat, head, etc.) */
 const EXEC_CONTEXT_PATTERNS = /\b(grep|rg|find|cat|head|tail|less|ag|ack|fd|fzf|search|read)\b/;
@@ -34,7 +42,8 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
       }
     }
 
-    // Track exec errors for loop detection
+    // Track exec errors for loop detection (Gap #3)
+    // Sets turn-state flag consumed by tool_result_persist + before_prompt_build
     if (event.toolName === "exec" && event.result) {
       const resultStr = typeof event.result === "string" ? event.result : JSON.stringify(event.result);
       const hasError = resultStr.includes("error") || resultStr.includes("Error") ||
@@ -42,10 +51,25 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
       if (hasError) {
         recordError(resultStr);
         const rep = isRepeatedError(resultStr);
-        if (rep.repeated) {
+        if (rep.repeated && rep.count >= 3) {
+          // Flag for tool_result_persist + before_prompt_build to act on
+          markErrorLoopBroken(rep.count);
+
           api.logger.warn?.(
-            `zpokenclaw: ERROR LOOP DETECTED — same error seen ${rep.count} times. ` +
-            `Agent should try a different approach or escalate.`
+            `oc12-eval-loop: ERROR LOOP DETECTED (${rep.count}x) — flagged for breaker injection`
+          );
+
+          // Add escalation to state
+          const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+          const state = readState(workspaceDir);
+          if (state?.active) {
+            addEscalation(state, "error_loop",
+              `Same exec error repeated ${rep.count} times. Agent forced to change approach.`);
+            writeState(workspaceDir, state);
+          }
+        } else if (rep.repeated) {
+          api.logger.warn?.(
+            `oc12-eval-loop: error repeat detected (${rep.count}x) — approaching loop threshold`
           );
         }
       }

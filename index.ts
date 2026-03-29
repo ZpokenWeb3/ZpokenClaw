@@ -1,5 +1,5 @@
 /**
- * ZpokenClaw Evaluator-Optimizer Loop Plugin — v2
+ * OC12 Evaluator-Optimizer Loop Plugin — v2
  *
  * Architecture:
  * 1. task_eval + task_clear tools — phase-boundary evaluation gates
@@ -68,7 +68,7 @@ export default function register(api: OpenClawPluginApi) {
     confidenceThreshold: cfg.judgeConfidenceThreshold ?? 0.7,
   };
 
-  api.logger.info?.(`zpokenclaw v2: loaded (mode=${mode}, maxIter=${maxIterations}, judge=${judgeConfig.enabled ? judgeConfig.model : "disabled"})`);
+  api.logger.info?.(`oc12-eval-loop v2: loaded (mode=${mode}, maxIter=${maxIterations}, judge=${judgeConfig.enabled ? judgeConfig.model : "disabled"})`);
 
   // ── Tools (always enabled) ──────────────────────────────────────
   registerTaskEvalTools(api, maxIterations, judgeConfig);
@@ -78,46 +78,46 @@ export default function register(api: OpenClawPluginApi) {
   // Context injection + auto-search + side-conversation + blocked recovery
   if (cfg.enableContextInjection !== false) {
     registerBeforePromptBuildHook(api);
-    api.logger.info?.("zpokenclaw v2: before_prompt_build hook registered");
+    api.logger.info?.("oc12-eval-loop v2: before_prompt_build hook registered");
   }
 
   // Outbound gate (Gates 0-3)
   if (cfg.enableOutboundGate !== false) {
     registerMessageSendingHook(api, mode);
-    api.logger.info?.(`zpokenclaw v2: message_sending hook registered (mode=${mode})`);
+    api.logger.info?.(`oc12-eval-loop v2: message_sending hook registered (mode=${mode})`);
   }
 
   // Sub-agent model + criteria injection
   if (cfg.enableDelegationGate !== false) {
     registerBeforeToolCallHook(api);
-    api.logger.info?.("zpokenclaw v2: before_tool_call hook registered");
+    api.logger.info?.("oc12-eval-loop v2: before_tool_call hook registered");
   }
 
   // Model capture
   registerLlmInputHook(api);
-  api.logger.info?.("zpokenclaw v2: llm_input hook registered");
+  api.logger.info?.("oc12-eval-loop v2: llm_input hook registered");
 
   // Memory search tracking + error loop detection
   registerAfterToolCallHook(api);
-  api.logger.info?.("zpokenclaw v2: after_tool_call hook registered");
+  api.logger.info?.("oc12-eval-loop v2: after_tool_call hook registered");
 
   // Tool result annotation
   if (cfg.enableToolResultGate !== false) {
     registerToolResultPersistHook(api);
-    api.logger.info?.("zpokenclaw v2: tool_result_persist hook registered");
+    api.logger.info?.("oc12-eval-loop v2: tool_result_persist hook registered");
   }
 
   // Sub-agent completion tracking
   registerSubagentEndedHook(api);
-  api.logger.info?.("zpokenclaw v2: subagent_ended hook registered");
+  api.logger.info?.("oc12-eval-loop v2: subagent_ended hook registered");
 
   // ── Commands ────────────────────────────────────────────────────
   registerLoopCommands(api);
-  api.logger.info?.("zpokenclaw v2: commands registered (/loop, /stop, /retry, /skip)");
+  api.logger.info?.("oc12-eval-loop v2: commands registered (/loop, /stop, /retry, /skip)");
 
   // ── Services ────────────────────────────────────────────────────
   if (cfg.enableHealthMonitor !== false) {
     registerHealthMonitor(api);
-    api.logger.info?.("zpokenclaw v2: health-monitor service registered");
+    api.logger.info?.("oc12-eval-loop v2: health-monitor service registered");
   }
 }

@@ -73,34 +73,60 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       if (isSideConversation()) return;
 
       // ================================================================
-      // Gate 0: Long response + no task state → soft warning
+      // Escalation Delivery — runs FIRST, before all gates.
+      // Escalations MUST reach the user even if Gates 0-2 would block.
+      // Appends to content (does not early-return) so gates still run.
       // ================================================================
       const state = readState(workspaceDir);
+      let outContent = content;
 
-      if (!state?.active && isLongResponse(content) && isSubstantiveReply(content)) {
-        // No active eval loop for a substantial response — append soft warning
+      if (state?.active && state.pendingEscalations?.length > 0) {
+        const undelivered = state.pendingEscalations.filter(e => !e.delivered);
+        if (undelivered.length > 0) {
+          const escalationLines = undelivered.map(e =>
+            `⚠️ [ESCALATION: ${e.type}] ${e.summary}`
+          );
+          for (const e of undelivered) {
+            e.delivered = true;
+          }
+          if (state.pendingEscalations.length > 10) {
+            state.pendingEscalations = state.pendingEscalations.slice(-10);
+          }
+          writeState(workspaceDir, state);
+          outContent = content + `\n\n---\n${escalationLines.join("\n")}`;
+        }
+      }
+
+      // ================================================================
+      // Gate 0: Long response + no task state → soft warning
+      // ================================================================
+      if (!state?.active && isLongResponse(outContent) && isSubstantiveReply(outContent)) {
         if (mode === "strict" || mode === "soft") {
           const warning = `\n\n💡 _[eval-loop] This response was not validated against success criteria. Consider if task_eval should have been used._`;
-          api.logger.info?.("zpokenclaw: Gate 0 — long response without eval state");
-          return { content: content + warning };
+          api.logger.info?.("oc12-eval-loop: Gate 0 — long response without eval state");
+          return { content: outContent + warning };
         }
       }
 
       // ================================================================
       // Gate 1: Context awareness enforcement (always active)
       // ================================================================
-      if (isSubstantiveReply(content) && !wasContextLoaded()) {
+      if (isSubstantiveReply(outContent) && !wasContextLoaded()) {
         const warning = `\n\n⚠️ [eval-loop] This reply was sent without loading context first (no memory search, no file reads, no tool-based research). Information may be incomplete or hallucinated.`;
 
         switch (mode) {
           case "strict":
-            api.logger.warn?.("zpokenclaw: Gate 1 BLOCKED — no context loaded (context: " + getContextSummary() + ")");
+            api.logger.warn?.("oc12-eval-loop: Gate 1 BLOCKED — no context loaded (context: " + getContextSummary() + ")");
+            // Even when blocking, include escalations if any were appended
+            if (outContent !== content) {
+              return { content: `⏳ [eval-loop] Loading context before responding...` + `\n\n---\n` + outContent.slice(content.length) };
+            }
             return { content: `⏳ [eval-loop] Loading context before responding — search memory, read workspace files, or gather information first...` };
           case "soft":
-            api.logger.warn?.("zpokenclaw: Gate 1 WARNING — no context loaded (context: " + getContextSummary() + ")");
-            return { content: content + warning };
+            api.logger.warn?.("oc12-eval-loop: Gate 1 WARNING — no context loaded (context: " + getContextSummary() + ")");
+            return { content: outContent + warning };
           case "audit":
-            api.logger.info?.("zpokenclaw: Gate 1 audit — no context loaded (context: " + getContextSummary() + ")");
+            api.logger.info?.("oc12-eval-loop: Gate 1 audit — no context loaded (context: " + getContextSummary() + ")");
             break;
         }
       }
@@ -108,46 +134,58 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       // ================================================================
       // Gate 2: Repetition detection
       // ================================================================
-      if (isSubstantiveReply(content)) {
-        const rep = isRepetition(content);
+      if (isSubstantiveReply(outContent)) {
+        const rep = isRepetition(outContent);
         if (rep.repeated) {
           const warning = `\n\n⚠️ [eval-loop] REPETITION DETECTED (${rep.count} similar messages). You are looping. Try a different approach or escalate.`;
 
           switch (mode) {
             case "strict":
-              api.logger.warn?.(`zpokenclaw: Gate 2 BLOCKED — repetition (${rep.count}x)`);
+              api.logger.warn?.(`oc12-eval-loop: Gate 2 BLOCKED — repetition (${rep.count}x)`);
+              if (outContent !== content) {
+                return { content: `🔄 [eval-loop] Loop detected — switching approach...` + `\n\n---\n` + outContent.slice(content.length) };
+              }
               return { content: `🔄 [eval-loop] Loop detected — switching approach...` };
             case "soft":
-              api.logger.warn?.(`zpokenclaw: Gate 2 WARNING — repetition (${rep.count}x)`);
-              return { content: content + warning };
+              api.logger.warn?.(`oc12-eval-loop: Gate 2 WARNING — repetition (${rep.count}x)`);
+              return { content: outContent + warning };
             case "audit":
-              api.logger.info?.(`zpokenclaw: Gate 2 audit — repetition (${rep.count}x)`);
+              api.logger.info?.(`oc12-eval-loop: Gate 2 audit — repetition (${rep.count}x)`);
               break;
           }
         }
-        recordOutboundMessage(content);
+        recordOutboundMessage(outContent);
       }
 
       // ================================================================
       // Gate 3: Task criteria enforcement (only when task active)
       // ================================================================
-      if (!state?.active || !state.criteria || state.criteria.length === 0) return;
+      // If escalations were appended but no gates triggered, return modified content
+      if (!state?.active || !state.criteria || state.criteria.length === 0) {
+        return outContent !== content ? { content: outContent } : undefined;
+      }
 
       // Skip gate override (set by /skip command)
       if (state.skipGate) {
         state.skipGate = false;
         writeState(workspaceDir, state);
-        api.logger.info?.("zpokenclaw: Gate 3 — skip override active, passing through");
-        return;
+        api.logger.info?.("oc12-eval-loop: Gate 3 — skip override active, passing through");
+        return outContent !== content ? { content: outContent } : undefined;
       }
 
       const unmetCriteria = state.criteria.filter(c => c.status !== "pass");
-      if (unmetCriteria.length === 0) return;
+      if (unmetCriteria.length === 0) {
+        return outContent !== content ? { content: outContent } : undefined;
+      }
 
-      if (!isSubstantiveReply(content)) return;
+      if (!isSubstantiveReply(outContent)) {
+        return outContent !== content ? { content: outContent } : undefined;
+      }
 
-      const check = quickCheck(content, unmetCriteria);
-      if (check.likelyComplete) return;
+      const check = quickCheck(outContent, unmetCriteria);
+      if (check.likelyComplete) {
+        return outContent !== content ? { content: outContent } : undefined;
+      }
 
       const unmetList = unmetCriteria.map(c => c.text).join("; ");
 
@@ -155,7 +193,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         case "strict": {
           // REPLACE, don't cancel — save original for recovery
           api.logger.warn?.(
-            `zpokenclaw: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
+            `oc12-eval-loop: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
           );
           state.lastBlocked = {
             content: content.slice(0, 5000), // Cap at 5KB
@@ -165,25 +203,28 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
           };
           writeState(workspaceDir, state);
 
-          return {
-            content: `⏳ [eval-loop] Validating response against ${unmetCriteria.length} criteria — retrying to meet requirements...`,
-          };
+          // Even when replacing, include escalation notices
+          const replaceMsg = `⏳ [eval-loop] Validating response against ${unmetCriteria.length} criteria — retrying to meet requirements...`;
+          if (outContent !== content) {
+            return { content: replaceMsg + `\n\n---\n` + outContent.slice(content.length) };
+          }
+          return { content: replaceMsg };
         }
         case "soft":
           api.logger.warn?.(
-            `zpokenclaw: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
+            `oc12-eval-loop: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
           );
           return {
-            content: content + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
+            content: outContent + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
           };
         case "audit":
           api.logger.info?.(
-            `zpokenclaw: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
+            `oc12-eval-loop: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
           );
-          return;
+          return outContent !== content ? { content: outContent } : undefined;
       }
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: message_sending error (failing open): ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: message_sending error (failing open): ${String(err)}`);
     }
   });
 }

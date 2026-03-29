@@ -161,6 +161,93 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       }
 
       // ================================================================
+      // 6a. SUB-AGENT FAILURE RETRY INJECTION (Gap #2)
+      // ================================================================
+      if (state?.active && state.lastSubagentFailure) {
+        const f = state.lastSubagentFailure;
+        if (f.retryCount < 2) {
+          parts.push([
+            `[SUB-AGENT FAILED — ACTION REQUIRED]`,
+            `Sub-agent ${f.childSessionKey} ended with ${f.outcome}${f.reason ? `: ${f.reason}` : ""}.`,
+            `Retry ${f.retryCount}/2. Spawn a new sub-agent with a different approach, or escalate to user.`,
+          ].join("\n"));
+        } else {
+          parts.push([
+            `[SUB-AGENT FAILED — ESCALATE]`,
+            `Sub-agent ${f.childSessionKey} failed ${f.retryCount} times (${f.outcome}).`,
+            `Do NOT retry. Escalate to the user with what was attempted and why it failed.`,
+          ].join("\n"));
+        }
+      }
+
+      // ================================================================
+      // 6b. JUDGE CIRCUIT BREAKER WARNING (Gap #1)
+      // ================================================================
+      if (state?.active && state.judgeCircuit?.circuitOpen) {
+        const halfOpen = state.judgeCircuit.halfOpenAfter;
+        const canRetry = halfOpen && new Date(halfOpen) <= new Date();
+        if (canRetry) {
+          parts.push([
+            `[JUDGE RECOVERING — half-open]`,
+            `LLM judge circuit breaker is half-open. Next task_eval will retry the judge.`,
+          ].join("\n"));
+        } else {
+          parts.push([
+            `[JUDGE UNRELIABLE — ${state.judgeCircuit.consecutiveFailures}+ consecutive failures]`,
+            `Semantic criteria (semantic: true) are NOT being validated.`,
+            `Escalate to user if semantic accuracy is critical for this task.`,
+            `Judge will retry automatically in 5 minutes.`,
+          ].join("\n"));
+        }
+      }
+
+      // ================================================================
+      // 6c. TASK STALL DETECTION — checks lastEvalAt, not lastActivityAt.
+      // An agent can be busy (calling tools, touching activity) but never
+      // validating via task_eval — THAT is a stall.
+      // ================================================================
+      if (state?.active) {
+        const evalRef = state.lastEvalAt ?? state.createdAt;
+        if (evalRef) {
+          const sinceEvalMs = Date.now() - new Date(evalRef).getTime();
+          const sinceEvalMin = sinceEvalMs / 60000;
+          if (sinceEvalMin > 20) {
+            parts.push([
+              `[TASK STALLED — ESCALATE]`,
+              `Task "${state.originalRequest}" — no task_eval call for ${Math.round(sinceEvalMin)} minutes (phase ${state.phase}).`,
+              `Escalate to user immediately. Do NOT continue silently.`,
+            ].join("\n"));
+          } else if (sinceEvalMin > 10) {
+            parts.push([
+              `[TASK STALL WARNING]`,
+              `Task "${state.originalRequest}" — no task_eval call for ${Math.round(sinceEvalMin)} minutes (phase ${state.phase}).`,
+              `Call task_eval to validate progress, or escalate if stuck.`,
+            ].join("\n"));
+          }
+        }
+      }
+
+      // ================================================================
+      // 6d. ERROR LOOP BREAKER INJECTION (Gap #3)
+      // Checks state (not turn-state) so it persists across turns.
+      // ================================================================
+      if (state?.active && state.pendingEscalations?.length > 0) {
+        const recentErrorLoop = state.pendingEscalations.find(
+          e => e.type === "error_loop" && !e.delivered
+        );
+        if (recentErrorLoop) {
+          parts.push([
+            `[ERROR LOOP BREAKER — APPROACH CHANGE REQUIRED]`,
+            recentErrorLoop.summary,
+            `You MUST NOT retry the same approach. Options:`,
+            `  1. Use a completely different tool or command`,
+            `  2. Change the approach entirely`,
+            `  3. Escalate to user with what you've tried and why it failed`,
+          ].join("\n"));
+        }
+      }
+
+      // ================================================================
       // 7. ACTIVE TASK CONTEXT (criteria checklist)
       // ================================================================
       if (state?.active && state.criteria?.length > 0) {
@@ -180,7 +267,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
 
         parts.push([
-          `[ACTIVE TASK — zpokenclaw]`,
+          `[ACTIVE TASK — oc12-eval-loop]`,
           `Original request: "${state.originalRequest}"`,
           `Phase: ${state.phase} (${phaseName}) | Iteration: ${iteration}/${state.maxIterations}`,
           `Criteria (${unmetCount} unmet):`,
@@ -197,7 +284,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       // ================================================================
       if (!state?.active && looksNonTrivial(prompt)) {
         parts.push([
-          `[zpokenclaw REMINDER]`,
+          `[oc12-eval-loop REMINDER]`,
           `This message looks like a non-trivial task. Before responding:`,
           `1. Define measurable success criteria for the output`,
           `2. Call task_eval(phase=1) with the original request and criteria`,
@@ -224,7 +311,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       if (parts.length === 0) return;
       return { prependContext: parts.join("\n\n") };
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: before_prompt_build error: ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: before_prompt_build error: ${String(err)}`);
     }
   });
 }

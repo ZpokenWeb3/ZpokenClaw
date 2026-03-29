@@ -18,7 +18,7 @@ export function registerLlmInputHook(api: OpenClawPluginApi) {
         setCapturedModel(String(model), String(provider));
       }
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: llm_input error: ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: llm_input error: ${String(err)}`);
     }
   });
 }

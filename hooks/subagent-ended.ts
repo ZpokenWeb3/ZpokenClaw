@@ -6,7 +6,7 @@
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { readState, writeState, type SubagentOutcome } from "../state.js";
+import { readState, writeState, addEscalation, touchActivity, type SubagentOutcome } from "../state.js";
 
 export function registerSubagentEndedHook(api: OpenClawPluginApi) {
   api.on("subagent_ended", (event, ctx) => {
@@ -32,21 +32,47 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
       };
 
       state.subagentResults[result.childSessionKey] = result;
-      writeState(workspaceDir, state);
+      touchActivity(state);
 
       if (outcome === "error" || outcome === "timeout" || outcome === "killed") {
+        // Track failure with retry count PER OPERATION (Gap #2)
+        // Reset count if a different sub-agent failed (different operation)
+        const prev = state.lastSubagentFailure;
+        const isSameOperation = prev && prev.childSessionKey === String(childKey);
+        const retryCount = isSameOperation ? prev.retryCount + 1 : 1;
+
+        state.lastSubagentFailure = {
+          childSessionKey: String(childKey),
+          outcome: String(outcome),
+          reason: reason ? String(reason) : undefined,
+          retryCount,
+          timestamp: new Date().toISOString(),
+        };
+
+        // After 2 retries of the SAME operation, escalate
+        if (retryCount >= 2) {
+          addEscalation(state, "subagent_failed",
+            `Sub-agent ${childKey} failed ${retryCount} times (${outcome}). Manual intervention needed.`);
+        }
+
         api.logger.warn?.(
-          `zpokenclaw: sub-agent ${childKey} ended with ${outcome}` +
+          `oc12-eval-loop: sub-agent ${childKey} ended with ${outcome} (retry ${retryCount})` +
           (reason ? `: ${reason}` : "")
         );
       } else {
+        // Clear failure tracking on success
+        if (state.lastSubagentFailure) {
+          state.lastSubagentFailure = undefined;
+        }
         api.logger.info?.(
-          `zpokenclaw: sub-agent ${childKey} completed (${outcome})` +
+          `oc12-eval-loop: sub-agent ${childKey} completed (${outcome})` +
           (duration ? ` in ${duration}ms` : "")
         );
       }
+
+      writeState(workspaceDir, state);
     } catch (err) {
-      api.logger.warn?.(`zpokenclaw: subagent_ended error: ${String(err)}`);
+      api.logger.warn?.(`oc12-eval-loop: subagent_ended error: ${String(err)}`);
     }
   });
 }
