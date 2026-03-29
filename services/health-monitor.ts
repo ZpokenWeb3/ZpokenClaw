@@ -169,7 +169,7 @@ export function registerHealthMonitor(api: OpenClawPluginApi) {
       const stateDir = svcCtx.stateDir;
 
       // Defer to oc12-service-registry if it's running (it handles 60s probes + auto-restart)
-      const registryStatePath = join(stateDir, "..", "service-registry.json");
+      const registryStatePath = join(stateDir, "service-registry.json");
       if (existsSync(registryStatePath)) {
         svcCtx.logger.info?.(
           "oc12-eval-loop-health-monitor: deferring to oc12-service-registry (detected service-registry.json)"
