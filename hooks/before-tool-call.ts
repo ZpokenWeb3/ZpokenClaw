@@ -1,21 +1,55 @@
 /**
  * before_tool_call hook — v2 rewrite.
  *
- * On sessions_spawn:
- * 1. Inject captured session model into params (user's model choice propagates)
- * 2. Enforce mode: "run" (result returns to orchestrator for evaluation)
- * 3. Inject active criteria into task prompt (if not already mentioned)
+ * Handles two tool types:
  *
- * Session-scope aware — only injects criteria from owner session.
+ * web_search: Phase-aware mode injection
+ *   - Phase 2 (RESEARCH) → mode=deep (full crawl)
+ *   - All other phases → mode=quick (snippets only)
+ *   - Explicit mode param overrides auto-selection
+ *
+ * sessions_spawn:
+ *   1. Inject captured session model into params
+ *   2. Enforce mode: "run"
+ *   3. Inject active criteria into task prompt
+ *
+ * Session-scope aware — only injects for owner session.
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { readState, isOwnerSession } from "../state.js";
 import { getCapturedModel } from "../turn-state.js";
 
+/** Phases where deep search is appropriate */
+const DEEP_SEARCH_PHASES = new Set([2]); // Phase 2 = RESEARCH
+
 export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
   api.on("before_tool_call", (event, ctx) => {
     try {
+      // ═══════════════════════════════════════════════════════════
+      // WEB_SEARCH: Phase-aware mode injection
+      // ═══════════════════════════════════════════════════════════
+      if (event.toolName === "web_search") {
+        const params = { ...(event.params ?? {}) } as Record<string, any>;
+
+        // Only inject if mode is not explicitly set by the agent
+        if (!params.mode) {
+          const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+          const state = readState(workspaceDir);
+
+          if (state?.active) {
+            const mode = DEEP_SEARCH_PHASES.has(state.phase) ? "deep" : "quick";
+            params.mode = mode;
+            api.logger.info?.(`oc12-eval-loop: web_search mode=${mode} (phase ${state.phase})`);
+            return { params };
+          }
+        }
+        return;
+      }
+
+      // ═══════════════════════════════════════════════════════════
+      // SESSIONS_SPAWN: Model + criteria injection
+      // ═══════════════════════════════════════════════════════════
       if (event.toolName !== "sessions_spawn") return;
 
       const params = { ...(event.params ?? {}) } as Record<string, any>;
