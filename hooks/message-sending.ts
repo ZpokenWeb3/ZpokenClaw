@@ -226,5 +226,5 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
     } catch (err) {
       api.logger.warn?.(`oc12-eval-loop: message_sending error (failing open): ${String(err)}`);
     }
-  });
+  }, { priority: 50 });
 }

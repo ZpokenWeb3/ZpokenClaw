@@ -334,5 +334,5 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
     } catch (err) {
       api.logger.warn?.(`oc12-eval-loop: before_prompt_build error: ${String(err)}`);
     }
-  });
+  }, { priority: 50 });
 }

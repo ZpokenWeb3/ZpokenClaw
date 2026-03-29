@@ -87,5 +87,5 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
     } catch (err) {
       api.logger.warn?.(`oc12-eval-loop: before_tool_call error: ${String(err)}`);
     }
-  });
+  }, { priority: 50 });
 }

@@ -74,5 +74,5 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
     } catch (err) {
       api.logger.warn?.(`oc12-eval-loop: subagent_ended error: ${String(err)}`);
     }
-  });
+  }, { priority: 50 });
 }

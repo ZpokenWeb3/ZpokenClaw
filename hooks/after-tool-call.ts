@@ -74,5 +74,5 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
         }
       }
     }
-  });
+  }, { priority: 50 });
 }
