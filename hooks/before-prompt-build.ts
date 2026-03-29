@@ -13,7 +13,7 @@
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { readState, isOwnerSession } from "../state.js";
+import { readState, writeState, isOwnerSession, addEscalation } from "../state.js";
 import { resetTurnState, markAutoSearchDone, markSideConversation } from "../turn-state.js";
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
@@ -212,6 +212,15 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
           const sinceEvalMs = Date.now() - new Date(evalRef).getTime();
           const sinceEvalMin = sinceEvalMs / 60000;
           if (sinceEvalMin > 20) {
+            // Create escalation record so it reaches user via message_sending gate
+            const alreadyEscalated = state.pendingEscalations?.some(
+              e => e.type === "task_stalled" && !e.delivered
+            );
+            if (!alreadyEscalated) {
+              addEscalation(state, "task_stalled",
+                `Task "${state.originalRequest}" stalled — no task_eval for ${Math.round(sinceEvalMin)} min (phase ${state.phase}).`);
+              writeState(workspaceDir, state);
+            }
             parts.push([
               `[TASK STALLED — ESCALATE]`,
               `Task "${state.originalRequest}" — no task_eval call for ${Math.round(sinceEvalMin)} minutes (phase ${state.phase}).`,
@@ -297,12 +306,24 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
 
       // ================================================================
       // 9. SERVICE ALERTS (inject if any services are down)
+      // Also creates service_down escalation records so they reach user
+      // via the escalation delivery gate, not just as ignorable prompt text.
       // ================================================================
       try {
         const stateDir = (ctx as any).stateDir ?? workspaceDir;
         const serviceAlerts = readServiceAlerts(stateDir);
         if (serviceAlerts) {
           parts.push(serviceAlerts);
+          // Create escalation record if active task and not already escalated
+          if (state?.active) {
+            const alreadyEscalated = state.pendingEscalations?.some(
+              e => e.type === "service_down" && !e.delivered
+            );
+            if (!alreadyEscalated) {
+              addEscalation(state, "service_down", serviceAlerts.split("\n")[0]);
+              writeState(workspaceDir, state);
+            }
+          }
         }
       } catch {
         // Service monitor may not be initialized yet — ignore
