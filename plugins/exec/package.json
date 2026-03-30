@@ -1,0 +1,27 @@
+{
+  "name": "zpokenclaw-exec",
+  "version": "1.0.0",
+  "description": "Docker-based sandboxed command execution plugin for OpenClaw.",
+  "author": "Zpoken",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "files": [
+    "*.ts",
+    "tools/",
+    "exec/",
+    "sandbox/",
+    "openclaw.plugin.json",
+    "service-manifest.json"
+  ],
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.48"
+  }
+}

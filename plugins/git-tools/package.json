@@ -1,0 +1,11 @@
+{
+  "name": "zpokenclaw-git-tools",
+  "version": "1.0.0",
+  "description": "Git operations plugin for OpenClaw agents.",
+  "author": "Zpoken",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=18.0.0" },
+  "openclaw": { "extensions": ["./index.ts"] },
+  "dependencies": { "@sinclair/typebox": "^0.34.48" }
+}

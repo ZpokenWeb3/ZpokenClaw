@@ -1,0 +1,31 @@
+{
+  "name": "service-registry",
+  "version": "1.0.0",
+  "description": "Service registry and orchestration plugin for — manages Docker service lifecycle, health probes, dependency ordering, and resource budget enforcement.",
+  "author": "Anton Yezhov",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "files": [
+    "*.ts",
+    "registry/",
+    "state/",
+    "tools/",
+    "hooks/",
+    "services/",
+    "openclaw.plugin.json"
+  ],
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.48"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

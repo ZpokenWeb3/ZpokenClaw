@@ -1,0 +1,27 @@
+{
+  "id": "web-search",
+  "name": "Web Search",
+  "description": "Web search capability for agents. Uses SearXNG metasearch + Cheerio crawling via the search-api microservice.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "searchApiUrl": {
+        "type": "string",
+        "default": "http://127.0.0.1:3479"
+      },
+      "searchApiTimeoutMs": {
+        "type": "number",
+        "default": 30000
+      },
+      "defaultNumResults": {
+        "type": "number",
+        "default": 10
+      },
+      "defaultDeepTopN": {
+        "type": "number",
+        "default": 3
+      }
+    }
+  }
+}

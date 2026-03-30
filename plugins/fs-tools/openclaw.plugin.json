@@ -1,0 +1,20 @@
+{
+  "id": "fs-tools",
+  "name": "File System Tools",
+  "description": "Native file operations with path security — read, write, edit, list, search.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedDirs": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Directories the agent is allowed to access"
+      }
+    }
+  },
+  "uiHints": {
+    "allowedDirs": { "label": "Allowed Directories" }
+  }
+}

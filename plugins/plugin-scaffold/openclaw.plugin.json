@@ -1,0 +1,7 @@
+{
+  "id": "plugin-scaffold",
+  "name": "Plugin Scaffold",
+  "description": "Generate new OpenClaw plugin boilerplate with tool stubs and service manifests.",
+  "version": "1.0.0",
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

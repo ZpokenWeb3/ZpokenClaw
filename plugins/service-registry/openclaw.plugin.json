@@ -1,0 +1,42 @@
+{
+  "id": "service-registry",
+  "name": "Service Registry",
+  "description": "Manages Docker service lifecycle, health probes, dependency ordering, and resource budget enforcement. Capability plugins declare service dependencies via service-manifest.json.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "budgetMemoryMb": {
+        "type": "number",
+        "default": 3072,
+        "description": "Total memory budget for managed services (MB)"
+      },
+      "budgetCpuShares": {
+        "type": "number",
+        "default": 2048,
+        "description": "Total CPU shares budget (1024 = 1 CPU)"
+      },
+      "probeIntervalMs": {
+        "type": "number",
+        "default": 60000,
+        "description": "Health probe interval in milliseconds"
+      },
+      "autoRestartRetries": {
+        "type": "number",
+        "default": 3,
+        "description": "Auto-restart attempts before escalating"
+      },
+      "cgroupParent": {
+        "type": "string",
+        "default": "zpokenclaw-services.slice",
+        "description": "cgroup parent for Docker containers"
+      },
+      "toolServiceMap": {
+        "type": "object",
+        "default": {},
+        "description": "Maps tool names to plugin IDs (e.g. {\"web_search\": \"web-search\"})"
+      }
+    }
+  }
+}

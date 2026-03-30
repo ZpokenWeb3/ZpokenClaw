@@ -1,0 +1,49 @@
+{
+  "pluginId": "web-search",
+  "services": [
+    {
+      "id": "searxng",
+      "name": "SearXNG Metasearch",
+      "type": "docker-compose",
+      "composePath": "/home/ubuntu/search-stack/docker-compose.yml",
+      "composeService": "searxng",
+      "healthCheck": {
+        "type": "port",
+        "target": "127.0.0.1:8888",
+        "intervalMs": 60000,
+        "timeoutMs": 5000,
+        "retries": 3,
+        "startupGraceMs": 30000
+      },
+      "resources": {
+        "memoryMb": 512,
+        "cpuShares": 1024,
+        "pidsLimit": 256
+      },
+      "dependsOn": [],
+      "startPolicy": "on-demand"
+    },
+    {
+      "id": "search-api",
+      "name": "Search API",
+      "type": "docker-compose",
+      "composePath": "/home/ubuntu/search-stack/docker-compose.yml",
+      "composeService": "search-api",
+      "healthCheck": {
+        "type": "http",
+        "target": "http://127.0.0.1:3479/health",
+        "intervalMs": 60000,
+        "timeoutMs": 5000,
+        "retries": 3,
+        "startupGraceMs": 45000
+      },
+      "resources": {
+        "memoryMb": 512,
+        "cpuShares": 1536,
+        "pidsLimit": 256
+      },
+      "dependsOn": ["searxng"],
+      "startPolicy": "on-demand"
+    }
+  ]
+}

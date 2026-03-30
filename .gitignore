@@ -1,5 +1,8 @@
 node_modules/
+dist/
 .task_state.json
 service-state.json
+service-registry.json
 *.log
 .DS_Store
+.pipeline/

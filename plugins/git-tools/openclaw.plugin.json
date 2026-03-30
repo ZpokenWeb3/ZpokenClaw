@@ -1,0 +1,17 @@
+{
+  "id": "git-tools",
+  "name": "Git Tools",
+  "description": "Git operations — status, diff, log, add, commit, branch, checkout, clone, push, pull.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedDirs": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Directories the agent can perform git operations in"
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "docker-mgmt",
+  "name": "Docker Management",
+  "description": "Manage Docker containers — create, start, stop, remove, inspect, logs, pull images.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

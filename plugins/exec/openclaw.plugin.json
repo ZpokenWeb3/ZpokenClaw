@@ -1,0 +1,60 @@
+{
+  "id": "exec",
+  "name": "Sandbox Execution",
+  "description": "Docker-based sandboxed command execution with configurable filesystem access, resource limits, and network isolation.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "imageName": {
+        "type": "string",
+        "default": "oc12-sandbox:latest"
+      },
+      "defaultTimeoutSeconds": {
+        "type": "number",
+        "default": 120
+      },
+      "maxTimeoutSeconds": {
+        "type": "number",
+        "default": 600
+      },
+      "defaultAccessMode": {
+        "type": "string",
+        "enum": ["sandbox", "host-ro", "host-rw"],
+        "default": "sandbox"
+      },
+      "memoryLimitMb": {
+        "type": "number",
+        "default": 1024
+      },
+      "cpuLimit": {
+        "type": "number",
+        "default": 1.0
+      },
+      "maxConcurrent": {
+        "type": "number",
+        "default": 5
+      },
+      "outputMaxBytes": {
+        "type": "number",
+        "default": 102400
+      },
+      "workspaceDir": {
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "uiHints": {
+    "imageName": { "label": "Sandbox Docker Image" },
+    "defaultTimeoutSeconds": { "label": "Default Command Timeout (s)" },
+    "maxTimeoutSeconds": { "label": "Max Command Timeout (s)" },
+    "defaultAccessMode": { "label": "Default Filesystem Access Mode" },
+    "memoryLimitMb": { "label": "Memory Limit per Container (MB)" },
+    "cpuLimit": { "label": "CPU Limit per Container" },
+    "maxConcurrent": { "label": "Max Concurrent Containers" },
+    "outputMaxBytes": { "label": "Max Output Size (bytes)" },
+    "workspaceDir": { "label": "Host Workspace Directory" }
+  }
+}
