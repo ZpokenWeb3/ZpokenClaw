@@ -226,10 +226,10 @@ User Message
      ▼
 ┌─ LLM + Agent Logic ───────────────────────────┐
 │  llm_input ──────── capture model/provider     │
-│  before_tool_call ── inject criteria into      │
-│                      sub-agent spawns          │
-│  after_tool_call ─── track context loading,    │
-│                      detect error loops        │
+│  before_tool_call ── inject criteria + pipeline│
+│                      output paths into spawns  │
+│  after_tool_call ─── track context, error      │
+│                      loops, spawn→step mapping │
 │  tool_result_persist ── annotate results       │
 │                         with eval warnings     │
 └────────────────────────────────────────────────┘
@@ -248,6 +248,7 @@ User Message
 │  Gate 1: Context loading enforcement           │
 │  Gate 2: Repetition detection (Jaccard > 0.7)  │
 │  Gate 3: Criteria enforcement                  │
+│  Gate 4: Pipeline self-step output enforcement │
 └────────────────────────────────────────────────┘
      │
      ▼
@@ -318,6 +319,62 @@ Control the eval loop from chat:
 | `/stop` | Abort the loop, clear state, return to normal |
 | `/retry` | Reset iteration count — allow more attempts |
 | `/skip` | Override the outbound gate once (single-use) |
+| `/pipeline` | Show pipeline execution status with step-by-step details |
+
+## Execution Pipelines (Phase E)
+
+For multi-step tasks requiring parallel sub-agents and structured data transfer, the plugin provides a **pipeline executor** that separates planning (LLM) from scheduling (system).
+
+```
+Agent calls pipeline_define({steps: [...]})
+     │
+     ▼
+┌─ Pipeline Executor (mechanical, no LLM) ──────┐
+│  1. Resolve execution order (topological sort) │
+│  2. Spawn ready steps in parallel              │
+│  3. Collect structured JSON outputs from disk  │
+│  4. Validate against output schemas            │
+│  5. Advance when dependencies are met          │
+│  6. Retry failed steps or escalate             │
+│  7. Signal completion → agent calls task_eval  │
+└────────────────────────────────────────────────┘
+```
+
+### How it works
+
+1. **Agent defines a pipeline** with `pipeline_define` — steps, dependencies, output schemas
+2. **Executor injects spawn instructions** into each turn via `before_prompt_build`
+3. **Sub-agents write structured JSON** to `.pipeline/{id}/{step}.output.json`
+4. **Executor collects and validates** output files on each cycle
+5. **Parallel steps** run simultaneously (up to gateway concurrency limit)
+6. **Crash recovery** — pipeline state persists in files; any session can resume
+
+### Example
+
+```typescript
+pipeline_define({
+  steps: [
+    { id: "search-aws", task: "Search AWS pricing...", dependsOn: [],
+      mode: "subagent", output: [{name: "results", type: "array", required: true}] },
+    { id: "search-gcp", task: "Search GCP pricing...", dependsOn: [],
+      mode: "subagent", output: [{name: "results", type: "array", required: true}] },
+    { id: "compare", task: "Compare providers using step outputs.", dependsOn: ["search-aws", "search-gcp"],
+      mode: "self", output: [{name: "comparison", type: "string", required: true}] }
+  ],
+  maxDurationSeconds: 1800
+})
+```
+
+Steps `search-aws` and `search-gcp` run in parallel. When both complete, `compare` runs in the parent context with access to their structured output files.
+
+### Data transfer
+
+Sub-agents write to `.pipeline/{pipelineId}/{stepId}.output.json`:
+```json
+{"status": "complete", "data": {"results": [...]}, "timestamp": "2026-03-30T14:22:00Z"}
+```
+
+Output is validated against the declared schema. Dependent steps receive field-level summaries in their prompt + full data file paths.
 
 ## Tools
 
@@ -338,17 +395,38 @@ Returns `PASS`, `FAIL` (with specific unmet criteria and fix instructions), or `
 
 Manually clear the active evaluation state. Use when a task is abandoned or the loop isn't needed.
 
+### `pipeline_define`
+
+Declare an execution pipeline with steps, dependencies, and output schemas. Validates the DAG (cycle detection via topological sort), creates pipeline state, and links it to the active task.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `steps` | `PipelineStep[]` | Steps with id, task, dependsOn, mode, output schema |
+| `maxDurationSeconds` | `number` | Pipeline-level timeout (default: 1800) |
+
+### `pipeline_status`
+
+Show current pipeline execution state — step-by-step status, completion info, what's blocked.
+
+### `pipeline_abort`
+
+Cancel the running pipeline. Running sub-agents finish on their own but results aren't collected.
+
+### `task_create` / `task_list` / `task_switch`
+
+Multi-task management. Create concurrent tasks, list all with status, switch active task per session.
+
 ## Hooks
 
 | Hook | When | What |
 |------|------|------|
-| `before_prompt_build` | Every turn | Inject context, detect side-conversations, recover from blocks |
-| `message_sending` | Before delivery | 4-gate outbound enforcement |
-| `before_tool_call` | Sub-agent spawn | Auto-inject model + unmet criteria |
+| `before_prompt_build` | Every turn | Inject context, pipeline status, side-conversation detection, recovery |
+| `message_sending` | Before delivery | 5-gate outbound enforcement (Gate 4: pipeline self-step) |
+| `before_tool_call` | Sub-agent spawn | Auto-inject model + criteria + pipeline output path |
 | `llm_input` | Before LLM call | Capture active model for propagation |
-| `after_tool_call` | After any tool | Track context loading, detect error loops |
+| `after_tool_call` | After any tool | Track context, error loops, pipeline spawn→step mapping |
 | `tool_result_persist` | Tool result saved | Annotate with eval warnings |
-| `subagent_ended` | Sub-agent done | Track outcomes (ok/error/timeout/killed) |
+| `subagent_ended` | Sub-agent done | Track outcomes + route to pipeline executor |
 
 ## Health Monitor
 
@@ -366,24 +444,32 @@ Alerts after 2 consecutive failures. Configurable via `getDefaultChecks()`.
 ```
 zpokenclaw/
 ├── index.ts                     Entry point — registers everything
-├── state.ts                     Task state persistence
+├── state.ts                     Task state persistence (+ pipelineId)
 ├── eval-engine.ts               Layer 2: regex/keyword engine
 ├── llm-judge.ts                 Layer 3: LLM-as-Judge
 ├── phase-checks.ts              Layer 1: structural phase checks
-├── turn-state.ts                Per-turn flags + repetition detection
+├── turn-state.ts                Per-turn flags + repetition detection + pipeline step tracking
+├── task-registry.ts             Multi-task registry with file locking
 ├── memory-search.ts             Zero-LLM memory file search
 ├── tools/
-│   └── task-eval.ts             task_eval + task_clear tools
+│   ├── task-eval.ts             task_eval + task_clear tools
+│   ├── task-mgmt.ts             task_create, task_list, task_switch
+│   └── pipeline-tools.ts        pipeline_define, pipeline_status, pipeline_abort
+├── pipeline/
+│   ├── pipeline-types.ts        Data model (PipelineStep, PipelineState, StepOutput)
+│   ├── pipeline-state.ts        Atomic read/write of .pipeline/{id}/state.json
+│   ├── pipeline-data.ts         Output file I/O, schema validation, field-level summaries
+│   └── pipeline-executor.ts     Scheduling engine (topological sort, spawn, collect, retry)
 ├── hooks/
-│   ├── before-prompt-build.ts   Context injection + recovery
-│   ├── message-sending.ts       Outbound gate (4 gates)
-│   ├── before-tool-call.ts      Sub-agent criteria injection
+│   ├── before-prompt-build.ts   Context injection + pipeline status + recovery
+│   ├── message-sending.ts       Outbound gate (5 gates, incl. pipeline self-step)
+│   ├── before-tool-call.ts      Sub-agent criteria + pipeline output path injection
 │   ├── llm-input.ts             Model capture
-│   ├── after-tool-call.ts       Error loop detection
+│   ├── after-tool-call.ts       Error loops + pipeline spawn→step mapping
 │   ├── tool-result-persist.ts   Result annotation
-│   └── subagent-ended.ts        Sub-agent tracking
+│   └── subagent-ended.ts        Sub-agent tracking + pipeline step routing
 ├── commands/
-│   └── loop-commands.ts         /loop /stop /retry /skip
+│   └── loop-commands.ts         /loop /stop /retry /skip /pipeline
 ├── services/
 │   └── health-monitor.ts        Background health probing
 ├── openclaw.plugin.json         Plugin manifest + config schema
