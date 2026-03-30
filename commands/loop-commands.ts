@@ -199,7 +199,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
 
       for (const step of pipeline.definition.steps) {
         const exec = pipeline.steps[step.id];
-        const icon = { pending: "⬜", spawning: "🔄", running: "▶️", collecting: "📥", complete: "✅", failed: "❌", skipped: "⏭" }[exec.status] ?? "❓";
+        const icon = { pending: "⬜", spawning: "🔄", running: "▶️", collecting: "📥", complete: "✅", failed: "❌", skipped: "⏭", checkpoint_waiting: "🔀" }[exec.status] ?? "❓";
         let info = `${step.mode}`;
         if (exec.retryCount > 0) info += `, retry ${exec.retryCount}/${step.retries}`;
         if (exec.lastError) info += ` — ${exec.lastError.slice(0, 50)}`;

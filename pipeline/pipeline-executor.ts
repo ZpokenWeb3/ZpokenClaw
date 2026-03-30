@@ -1,12 +1,13 @@
 /**
  * Pipeline executor — mechanical scheduling engine.
  *
- * Hooks into before_prompt_build and subagent_ended to drive pipeline execution.
- * Does NOT initiate tool calls (OpenClaw constraint). Instead, injects spawn
- * instructions into the prompt for the LLM to execute.
+ * Phase E: Static DAG execution with parallel spawns, file-based IPC.
+ * Phase F: Dynamic graphs — conditions, checkpoints, spawn compliance,
+ *          configurable concurrency, pipeline_extend support.
  *
+ * Hooks into before_prompt_build and subagent_ended to drive execution.
  * Controls: what to spawn, when, data routing, retry, validation, advancement.
- * The LLM mediates the actual sessions_spawn calls.
+ * The LLM mediates actual sessions_spawn calls (OpenClaw constraint).
  */
 
 import type { TaskState } from "../state.js";
@@ -15,10 +16,10 @@ import {
   readPipelineState,
   writePipelineState,
   outputFileExists,
-  outputFilePath,
 } from "./pipeline-state.js";
 import { readStepOutput, validateOutput, buildOutputSummary, buildOutputInstructions } from "./pipeline-data.js";
-import type { PipelineState, PipelineStep, StepExecState } from "./pipeline-types.js";
+import { evaluateCondition } from "./pipeline-condition.js";
+import type { PipelineState, PipelineStep, StepOutput } from "./pipeline-types.js";
 
 // Re-export for integration hooks
 export { outputFileExists } from "./pipeline-state.js";
@@ -77,8 +78,17 @@ function findStepDef(pipeline: PipelineState, stepId: string): PipelineStep | un
   return pipeline.definition.steps.find(s => s.id === stepId);
 }
 
+/** Normal steps: all deps must be complete (have output files). */
 function depsComplete(pipeline: PipelineState, step: PipelineStep): boolean {
   return step.dependsOn.every(depId => pipeline.steps[depId]?.status === "complete");
+}
+
+/** Route-activated steps: skipped deps count as resolved (no output expected). */
+function depsResolved(pipeline: PipelineState, step: PipelineStep): boolean {
+  return step.dependsOn.every(depId => {
+    const status = pipeline.steps[depId]?.status;
+    return status === "complete" || status === "skipped";
+  });
 }
 
 function countByStatus(pipeline: PipelineState, ...statuses: string[]): number {
@@ -115,6 +125,35 @@ function collectOutputs(workspaceDir: string, pipeline: PipelineState): void {
   }
 }
 
+// ── Evaluate conditions (Phase F — runs BEFORE cascadeFailures) ───────
+
+function evaluateConditions(workspaceDir: string, pipeline: PipelineState): void {
+  for (const step of pipeline.definition.steps) {
+    const exec = pipeline.steps[step.id];
+    if (exec.status !== "pending") continue;
+    if (!step.condition) continue;
+
+    // Check if the condition's dependency step has completed (or has output from a failure)
+    const depExec = pipeline.steps[step.condition.stepId];
+    if (!depExec || (depExec.status !== "complete" && depExec.status !== "failed")) continue;
+
+    // Try to read the dependency's output (may exist even for failed steps)
+    const output = readStepOutput(workspaceDir, pipeline.id, step.condition.stepId);
+    if (!output) {
+      // No output file at all → condition cannot be evaluated → skip
+      exec.status = "skipped";
+      exec.lastError = `Condition: no output from step "${step.condition.stepId}"`;
+      continue;
+    }
+
+    if (!evaluateCondition(output, step.condition)) {
+      exec.status = "skipped";
+      exec.lastError = `Condition not met: ${step.condition.field} ${step.condition.operator} ${JSON.stringify(step.condition.value)}`;
+    }
+    // If condition passes, step stays "pending" — will be picked up as ready
+  }
+}
+
 // ── Cascade failures to dependents ────────────────────────────────────
 
 function cascadeFailures(pipeline: PipelineState): void {
@@ -124,6 +163,8 @@ function cascadeFailures(pipeline: PipelineState): void {
     for (const step of pipeline.definition.steps) {
       const exec = pipeline.steps[step.id];
       if (exec.status !== "pending") continue;
+      // Phase F: steps with conditions decide their own fate via evaluateConditions()
+      if (step.condition) continue;
       const depFailed = step.dependsOn.some(
         depId => pipeline.steps[depId]?.status === "failed" || pipeline.steps[depId]?.status === "skipped"
       );
@@ -158,6 +199,41 @@ function checkStepTimeouts(pipeline: PipelineState): void {
   }
 }
 
+// ── Checkpoint prompt builder ─────────────────────────────────────────
+
+function buildCheckpointPrompt(
+  workspaceDir: string,
+  pipeline: PipelineState,
+  step: PipelineStep,
+): string {
+  const parts: string[] = [];
+  parts.push(`[PIPELINE CHECKPOINT: "${step.id}"]`);
+  parts.push("All dependencies complete. Review outputs before continuing:");
+  parts.push("");
+
+  for (const depId of step.dependsOn) {
+    const depExec = pipeline.steps[depId];
+    if (depExec?.outputSummary) {
+      parts.push(`  Step "${depId}" output:`);
+      parts.push(depExec.outputSummary);
+      parts.push(`  Full data: .pipeline/${pipeline.id}/${depId}.output.json`);
+      parts.push("");
+    }
+  }
+
+  if (step.routes) {
+    parts.push("Available routes:");
+    for (const [routeName, stepIds] of Object.entries(step.routes)) {
+      parts.push(`  "${routeName}" → activates: ${stepIds.join(", ")}`);
+    }
+    parts.push("");
+    parts.push(`Call pipeline_checkpoint_resolve(stepId="${step.id}", route="<your choice>")`);
+    parts.push("Explain your reasoning in the reason field.");
+  }
+
+  return parts.join("\n");
+}
+
 // ── Main context builder (called from before_prompt_build) ────────────
 
 export function buildPipelineContext(
@@ -181,33 +257,72 @@ export function buildPipelineContext(
     return `[PIPELINE TIMEOUT] Exceeded ${pipeline.definition.maxDurationSeconds}s. ${complete}/${total} steps completed. Escalate to user.`;
   }
 
+  // Phase F: Spawn compliance check (detect if last turn's requested spawns happened)
+  const requested = pipeline.spawnRequestedStepIds ?? [];
+  if (requested.length > 0) {
+    const unspawned = requested.filter(id => pipeline.steps[id]?.status === "spawning");
+    if (unspawned.length > 0) {
+      pipeline.turnsWithoutSpawn++;
+    }
+    pipeline.spawnRequestedStepIds = [];
+  }
+
   // Collect any outputs that appeared (crash recovery + normal flow)
   collectOutputs(workspaceDir, pipeline);
   checkStepTimeouts(pipeline);
+
+  // Phase F: Evaluate conditions BEFORE cascading failures
+  evaluateConditions(workspaceDir, pipeline);
   cascadeFailures(pipeline);
 
-  // Find ready steps
+  // Phase F: Detect checkpoint_waiting steps
+  const hasCheckpointWaiting = Object.values(pipeline.steps).some(
+    s => s.status === "checkpoint_waiting"
+  );
+
+  // Phase F: Activate checkpoint steps whose deps are complete
+  for (const step of pipeline.definition.steps) {
+    const exec = pipeline.steps[step.id];
+    if (exec.status !== "pending" || step.mode !== "checkpoint") continue;
+    if (depsComplete(pipeline, step)) {
+      exec.status = "checkpoint_waiting";
+      exec.startedAt = new Date().toISOString();
+    }
+  }
+
+  // Recheck after potential checkpoint activation
+  const checkpointWaiting = Object.values(pipeline.steps).some(
+    s => s.status === "checkpoint_waiting"
+  );
+
+  // Find ready steps (use depsResolved for route-activated, depsComplete for normal)
   const readySteps = pipeline.definition.steps.filter(s => {
     const exec = pipeline.steps[s.id];
-    return exec.status === "pending" && depsComplete(pipeline, s);
+    if (exec.status !== "pending") return false;
+    if (s.mode === "checkpoint") return false;  // checkpoints handled above
+    return exec.resolvedByRoute ? depsResolved(pipeline, s) : depsComplete(pipeline, s);
   });
 
   const runningCount = countByStatus(pipeline, "running", "spawning");
   const completeCount = countByStatus(pipeline, "complete");
   const failedCount = countByStatus(pipeline, "failed");
+  const skippedCount = countByStatus(pipeline, "skipped");
   const total = pipeline.definition.steps.length;
 
-  // Check if pipeline is done
-  if (completeCount === total) {
-    pipeline.status = "complete";
+  // Check if pipeline is done (complete + skipped = all resolved)
+  if (completeCount + skippedCount === total) {
+    pipeline.status = completeCount > 0 ? "complete" : "failed";
     pipeline.completedAt = new Date().toISOString();
     pipeline.turnsWithoutSpawn = 0;
     writePipelineState(workspaceDir, pipeline);
     touchActivity(state);
-    return `[PIPELINE COMPLETE] All ${total} steps finished successfully.\nCall task_eval to validate the combined output.`;
+    if (pipeline.status === "complete") {
+      return `[PIPELINE COMPLETE] ${completeCount} steps finished, ${skippedCount} skipped.\nCall task_eval to validate the combined output.`;
+    }
+    return `[PIPELINE FAILED] All steps skipped or failed. No output produced.`;
   }
 
-  if (failedCount > 0 && readySteps.length === 0 && runningCount === 0) {
+  if (failedCount > 0 && readySteps.length === 0 && runningCount === 0 && !checkpointWaiting) {
     const failedId = Object.entries(pipeline.steps).find(([, s]) => s.status === "failed")?.[0];
     pipeline.status = "failed";
     pipeline.failedStepId = failedId;
@@ -217,44 +332,66 @@ export function buildPipelineContext(
     return `[PIPELINE FAILED] Step "${failedId}" failed after retries: ${pipeline.steps[failedId!]?.lastError}\nEscalate to user or abort with pipeline_abort.`;
   }
 
-  // Build status display + spawn instructions
+  // Build status display
   const parts: string[] = [];
-  parts.push(`[PIPELINE — ${pipeline.id}] (${completeCount}/${total} complete, ${runningCount} running)`);
+  parts.push(`[PIPELINE — ${pipeline.id}] (${completeCount}/${total} complete, ${runningCount} running${skippedCount > 0 ? `, ${skippedCount} skipped` : ""})`);
   parts.push("Steps:");
+
+  const statusIcons: Record<string, string> = {
+    pending: "  ", spawning: "->", running: ">>", collecting: "..",
+    complete: "OK", failed: "XX", skipped: "--", checkpoint_waiting: "??",
+  };
 
   for (const step of pipeline.definition.steps) {
     const exec = pipeline.steps[step.id];
-    const icon = { pending: "  ", spawning: "->", running: ">>", collecting: "..", complete: "OK", failed: "XX", skipped: "--" }[exec.status] ?? "??";
+    const icon = statusIcons[exec.status] ?? "??";
     const detail = exec.lastError ? ` — ${exec.lastError}` : "";
-    parts.push(`  [${icon}] ${step.id} (${exec.status})${detail}`);
+    const cond = step.condition ? " [conditional]" : "";
+    const ckpt = step.mode === "checkpoint" ? " [checkpoint]" : "";
+    parts.push(`  [${icon}] ${step.id} (${exec.status})${cond}${ckpt}${detail}`);
+  }
+
+  // Phase F: Inject checkpoint prompts (pipeline pauses during checkpoints)
+  if (checkpointWaiting) {
+    pipeline.turnsWithoutSpawn = 0;  // deliberate pause, not a stall
+    for (const step of pipeline.definition.steps) {
+      const exec = pipeline.steps[step.id];
+      if (exec.status === "checkpoint_waiting" && step.mode === "checkpoint") {
+        parts.push("");
+        parts.push(buildCheckpointPrompt(workspaceDir, pipeline, step));
+      }
+    }
+    writePipelineState(workspaceDir, pipeline);
+    touchActivity(state);
+    return parts.join("\n");  // early return — no spawning during checkpoint
   }
 
   // Spawn instructions for ready subagent steps
   const subagentReady = readySteps.filter(s => s.mode === "subagent");
-  const spawnBudget = Math.max(0, 4 - runningCount);
+  const maxConcurrent = pipeline.definition.maxConcurrent ?? 4;
+  const spawnBudget = Math.max(0, maxConcurrent - runningCount);
   const toSpawn = subagentReady.slice(0, spawnBudget);
 
   if (toSpawn.length > 0) {
     pipeline.turnsWithoutSpawn = 0;
+    pipeline.spawnRequestedStepIds = toSpawn.map(s => s.id);
     parts.push("");
     parts.push("ACTION REQUIRED — Spawn these steps now:");
     for (const step of toSpawn) {
       pipeline.steps[step.id].status = "spawning";
       pipeline.steps[step.id].startedAt = new Date().toISOString();
-      const instructions = buildOutputInstructions(workspaceDir, pipeline.id, step, pipeline);
       parts.push("");
       parts.push(`Step "${step.id}": sessions_spawn(mode="run", task="${step.task.slice(0, 150)}...")`);
       parts.push(`Full task + pipeline context will be injected automatically via before_tool_call.`);
     }
   } else if (readySteps.length === 0 && runningCount > 0) {
-    // Waiting for running steps
     pipeline.turnsWithoutSpawn = 0;
     parts.push("");
     parts.push(`Waiting for ${runningCount} running step(s) to complete.`);
   } else if (subagentReady.length > 0 && spawnBudget === 0) {
     pipeline.turnsWithoutSpawn = 0;
     parts.push("");
-    parts.push(`${subagentReady.length} step(s) ready but concurrency limit reached (${runningCount} running). Wait for completions.`);
+    parts.push(`${subagentReady.length} step(s) ready but concurrency limit reached (${runningCount}/${maxConcurrent} running). Wait for completions.`);
   } else if (readySteps.length > 0) {
     // Pipeline stall detection — ready steps but not being spawned
     pipeline.turnsWithoutSpawn++;
@@ -339,7 +476,6 @@ export function getPendingSpawnStep(
   const pipeline = readPipelineState(workspaceDir, pipelineId);
   if (!pipeline || pipeline.status !== "running") return null;
 
-  // Find the first step in "spawning" status — this is what before_tool_call should handle
   for (const step of pipeline.definition.steps) {
     const exec = pipeline.steps[step.id];
     if (exec.status === "spawning" && step.mode === "subagent") {

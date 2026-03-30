@@ -63,6 +63,7 @@ export function createPipelineState(
     status: "running",
     startedAt: new Date().toISOString(),
     turnsWithoutSpawn: 0,
+    spawnRequestedStepIds: [],
   };
 }
 
