@@ -7,6 +7,7 @@
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { readState, writeState, clearState } from "../state.js";
+import { readPipelineState } from "../pipeline/pipeline-state.js";
 
 export function registerLoopCommands(api: OpenClawPluginApi) {
   const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
@@ -166,6 +167,46 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
       return {
         text: `⏭ Gate override active.\nThe next outbound message will bypass criteria checks.\nOverride is single-use — it resets after one delivery.`,
       };
+    },
+  });
+
+  // =========================================================================
+  // /pipeline — show pipeline execution status
+  // =========================================================================
+  api.registerCommand({
+    name: "pipeline",
+    description: "Show current pipeline execution status with step-by-step details",
+    acceptsArgs: false,
+    requireAuth: true,
+    handler(ctx) {
+      const state = readState(workspaceDir);
+
+      if (!state?.pipelineId) {
+        return { text: "No active pipeline." };
+      }
+
+      const pipeline = readPipelineState(workspaceDir, state.pipelineId);
+      if (!pipeline) {
+        return { text: `Pipeline "${state.pipelineId}" state not found.` };
+      }
+
+      const elapsed = Math.round((Date.now() - new Date(pipeline.startedAt).getTime()) / 1000);
+      const lines: string[] = [
+        `**Pipeline:** ${pipeline.id} (${pipeline.status})`,
+        `**Elapsed:** ${elapsed}s / ${pipeline.definition.maxDurationSeconds}s`,
+        "",
+      ];
+
+      for (const step of pipeline.definition.steps) {
+        const exec = pipeline.steps[step.id];
+        const icon = { pending: "⬜", spawning: "🔄", running: "▶️", collecting: "📥", complete: "✅", failed: "❌", skipped: "⏭" }[exec.status] ?? "❓";
+        let info = `${step.mode}`;
+        if (exec.retryCount > 0) info += `, retry ${exec.retryCount}/${step.retries}`;
+        if (exec.lastError) info += ` — ${exec.lastError.slice(0, 50)}`;
+        lines.push(`${icon} **${step.id}** (${exec.status}) — ${info}`);
+      }
+
+      return { text: lines.join("\n") };
     },
   });
 }

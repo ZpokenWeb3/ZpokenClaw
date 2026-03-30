@@ -31,6 +31,7 @@ let _sideConversation = false;
 let _contextToolsCalled = new Set<string>();
 let _errorLoopBroken = false;
 let _errorLoopCount = 0;
+let _pendingPipelineStepId: string | null = null;  // Phase E: pipeline spawn mapping
 
 // ── Persistent across turns (reset only explicitly) ─────────────────
 
@@ -74,11 +75,17 @@ export function resetTurnState(): void {
   _contextToolsCalled = new Set();
   _errorLoopBroken = false;
   _errorLoopCount = 0;
+  _pendingPipelineStepId = null;
 }
 
 export function markMemorySearchCalled(): void {
   _memorySearchCalled = true;
 }
+
+// ── Pipeline step tracking (Phase E) ────────────────────────────────
+export function setPendingPipelineStepId(id: string): void { _pendingPipelineStepId = id; }
+export function getPendingPipelineStepId(): string | null { return _pendingPipelineStepId; }
+export function clearPendingPipelineStepId(): void { _pendingPipelineStepId = null; }
 
 export function markAutoSearchDone(hadResults: boolean): void {
   _autoSearchDone = true;

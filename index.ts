@@ -18,6 +18,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { registerTaskEvalTools } from "./tools/task-eval.js";
 import { registerTaskMgmtTools } from "./tools/task-mgmt.js";
+import { registerPipelineTools } from "./tools/pipeline-tools.js";
 import { registerBeforePromptBuildHook } from "./hooks/before-prompt-build.js";
 import { registerMessageSendingHook, type GateMode } from "./hooks/message-sending.js";
 import { registerBeforeToolCallHook } from "./hooks/before-tool-call.js";
@@ -74,7 +75,8 @@ export default function register(api: OpenClawPluginApi) {
   // ── Tools (always enabled) ──────────────────────────────────────
   registerTaskEvalTools(api, maxIterations, judgeConfig);
   registerTaskMgmtTools(api, maxIterations);
-  api.logger.info?.("oc12-eval-loop v2: task management tools registered (task_create, task_list, task_switch)");
+  registerPipelineTools(api);
+  api.logger.info?.("oc12-eval-loop v2: task management + pipeline tools registered");
 
   // ── Hooks ───────────────────────────────────────────────────────
 

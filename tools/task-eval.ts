@@ -21,6 +21,7 @@ import {
   touchActivity,
   type Criterion,
 } from "../state.js";
+import { readPipelineState } from "../pipeline/pipeline-state.js";
 
 // Phases where Layer 2 (final output criteria) is evaluated
 const DATA_PHASES = new Set([3, 4, 6]);
@@ -274,6 +275,15 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       // Phase 6 + pass → clear state entirely
       if (params.phase === 6 && overallPass) {
         clearState(workspaceDir);
+      }
+
+      // Pipeline completion unlink (Phase E)
+      if (overallPass && state.pipelineId) {
+        const pipeline = readPipelineState(workspaceDir, state.pipelineId);
+        if (pipeline?.status === "complete" || pipeline?.status === "aborted") {
+          state.pipelineId = undefined;
+          writeState(workspaceDir, state);
+        }
       }
 
       if (overallPass) {

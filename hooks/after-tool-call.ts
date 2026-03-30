@@ -16,8 +16,11 @@ import {
   recordError,
   isRepeatedError,
   markErrorLoopBroken,
+  getPendingPipelineStepId,
+  clearPendingPipelineStepId,
 } from "../turn-state.js";
 import { readState, writeState, addEscalation } from "../state.js";
+import { recordStepChildSession } from "../pipeline/pipeline-executor.js";
 
 /** Shell commands that indicate context-loading (grep, find, cat, head, etc.) */
 const EXEC_CONTEXT_PATTERNS = /\b(grep|rg|find|cat|head|tail|less|ag|ack|fd|fzf|search|read)\b/;
@@ -72,6 +75,22 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
             `oc12-eval-loop: error repeat detected (${rep.count}x) — approaching loop threshold`
           );
         }
+      }
+    }
+
+    // Pipeline: map childSessionKey → stepId on sessions_spawn result (Phase E)
+    if (event.toolName === "sessions_spawn") {
+      const pendingStepId = getPendingPipelineStepId();
+      const result = event.result as Record<string, unknown> | undefined;
+      const childSessionKey = result?.childSessionKey as string | undefined;
+      if (pendingStepId && childSessionKey) {
+        const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+        const state = readState(workspaceDir);
+        if (state?.pipelineId) {
+          recordStepChildSession(workspaceDir, state.pipelineId, pendingStepId, childSessionKey);
+          api.logger.info?.(`oc12-eval-loop: pipeline step "${pendingStepId}" mapped to child ${childSessionKey.slice(-12)}`);
+        }
+        clearPendingPipelineStepId();
       }
     }
   }, { priority: 50 });

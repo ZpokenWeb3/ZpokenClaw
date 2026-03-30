@@ -18,6 +18,8 @@
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { readState, isOwnerSession } from "../state.js";
+import { getPendingSpawnStep } from "../pipeline/pipeline-executor.js";
+import { setPendingPipelineStepId } from "../turn-state.js";
 import { getCapturedModel } from "../turn-state.js";
 
 /** Phases where deep search is appropriate */
@@ -110,6 +112,17 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
                 modified = true;
                 api.logger.info?.(`oc12-eval-loop: injected ${unmetCriteria.length} criteria into spawn task`);
               }
+            }
+          }
+
+          // Pipeline: inject output path + tag pending step for after_tool_call mapping
+          if (state?.pipelineId) {
+            const stepCtx = getPendingSpawnStep(workspaceDir, state.pipelineId);
+            if (stepCtx) {
+              params.task = (params.task ?? "") + "\n\n" + stepCtx.outputInstructions;
+              setPendingPipelineStepId(stepCtx.stepId);
+              modified = true;
+              api.logger.info?.(`oc12-eval-loop: injected pipeline step "${stepCtx.stepId}" output path into spawn`);
             }
           }
         }

@@ -49,7 +49,7 @@ export interface JudgeCircuit {
 
 export interface EscalationEntry {
   id: string;
-  type: "judge_unreliable" | "subagent_failed" | "error_loop" | "service_down" | "task_stalled";
+  type: "judge_unreliable" | "subagent_failed" | "error_loop" | "service_down" | "task_stalled" | "pipeline_step_failed" | "pipeline_timeout" | "pipeline_stalled";
   summary: string;
   timestamp: string;
   delivered: boolean;
@@ -98,6 +98,8 @@ export interface TaskState {
   lastSubagentFailure?: SubagentFailure;
   // Timestamp of last activity (for stall detection)
   lastActivityAt: string;
+  // Active pipeline ID (Phase E — execution pipeline layer)
+  pipelineId?: string;
 }
 
 const STATE_FILE = ".task_state.json";

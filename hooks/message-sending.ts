@@ -16,6 +16,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { quickCheck } from "../eval-engine.js";
 import { readState, writeState, isOwnerSession } from "../state.js";
+import { getActiveSelfStep, outputFileExists } from "../pipeline/pipeline-executor.js";
 import {
   wasContextLoaded,
   getContextSummary,
@@ -223,6 +224,23 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
           );
           return outContent !== content ? { content: outContent } : undefined;
       }
+      // ================================================================
+      // Gate 4: Pipeline self-step output enforcement (Phase E)
+      // ================================================================
+      if (state?.pipelineId && isSubstantiveReply(outContent)) {
+        const pid: string = state.pipelineId;
+        const selfStep = getActiveSelfStep(workspaceDir, pid);
+        if (selfStep) {
+          const sid: string = selfStep!.id;
+          if (!outputFileExists(workspaceDir, pid, sid)) {
+            api.logger.info?.("oc12-eval-loop: Gate 4 — self-step output file missing, blocking");
+            return {
+              content: "[pipeline] Self-step \"" + sid + "\" requires output. Write to .pipeline/" + pid + "/" + sid + ".output.json before responding.",
+            };
+          }
+        }
+      }
+
     } catch (err) {
       api.logger.warn?.(`oc12-eval-loop: message_sending error (failing open): ${String(err)}`);
     }

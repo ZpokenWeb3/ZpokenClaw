@@ -7,6 +7,7 @@
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { readState, writeState, addEscalation, touchActivity, type SubagentOutcome } from "../state.js";
+import { onStepSubagentEnded } from "../pipeline/pipeline-executor.js";
 
 export function registerSubagentEndedHook(api: OpenClawPluginApi) {
   api.on("subagent_ended", (event, ctx) => {
@@ -33,6 +34,11 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
 
       state.subagentResults[result.childSessionKey] = result;
       touchActivity(state);
+
+      // Pipeline step completion tracking (Phase E)
+      if (state.pipelineId) {
+        onStepSubagentEnded(workspaceDir, state, String(childKey), String(outcome), reason ? String(reason) : undefined);
+      }
 
       if (outcome === "error" || outcome === "timeout" || outcome === "killed") {
         // Track failure with retry count PER OPERATION (Gap #2)

@@ -23,7 +23,8 @@
     "tools/**/*.ts",
     "hooks/**/*.ts",
     "commands/**/*.ts",
-    "services/**/*.ts"
+    "services/**/*.ts",
+    "pipeline/**/*.ts"
   ],
   "exclude": [
     "node_modules",

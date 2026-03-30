@@ -17,6 +17,7 @@ import { readState, writeState, isOwnerSession, addEscalation } from "../state.j
 import { resetTurnState, markAutoSearchDone, markSideConversation } from "../turn-state.js";
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
+import { buildPipelineContext } from "../pipeline/pipeline-executor.js";
 
 /** Markers that indicate the message is a sub-agent completion, not a new user question */
 const SUBAGENT_MARKERS = [
@@ -253,6 +254,18 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
             `  2. Change the approach entirely`,
             `  3. Escalate to user with what you've tried and why it failed`,
           ].join("\n"));
+        }
+      }
+
+      // ================================================================
+      // 6e. PIPELINE CONTEXT INJECTION (Phase E)
+      // ================================================================
+      if (state?.pipelineId) {
+        const pipelineCtx = buildPipelineContext(workspaceDir, state);
+        if (pipelineCtx) {
+          parts.push(pipelineCtx);
+          // Write state in case pipeline executor added escalations
+          writeState(workspaceDir, state);
         }
       }
 
