@@ -33,6 +33,21 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
       };
 
       state.subagentResults[result.childSessionKey] = result;
+
+      // Cap subagentResults at 20 entries
+      const MAX_SUBAGENT_RESULTS = 20;
+      const keys = Object.keys(state.subagentResults);
+      if (keys.length > MAX_SUBAGENT_RESULTS) {
+        // Sort by timestamp, drop oldest
+        const sorted = keys.sort((a, b) => {
+          const ta = state.subagentResults[a].timestamp ?? "";
+          const tb = state.subagentResults[b].timestamp ?? "";
+          return ta.localeCompare(tb);
+        });
+        const toDrop = sorted.slice(0, keys.length - MAX_SUBAGENT_RESULTS);
+        for (const k of toDrop) delete state.subagentResults[k];
+      }
+
       touchActivity(state);
 
       // Pipeline step completion tracking (Phase E)

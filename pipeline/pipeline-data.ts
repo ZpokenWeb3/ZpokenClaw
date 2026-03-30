@@ -5,7 +5,7 @@
  * This module handles reading, validating, and summarizing those outputs.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { outputFilePath, outputFileExists } from "./pipeline-state.js";
 import type { OutputField, PipelineStep, StepOutput, PipelineState } from "./pipeline-types.js";
 
@@ -16,6 +16,14 @@ export function readStepOutput(
   stepId: string,
 ): StepOutput | null {
   if (!outputFileExists(workspaceDir, pipelineId, stepId)) return null;
+
+  // Size guard — reject outputs larger than 5MB
+  const MAX_OUTPUT_SIZE = 5 * 1024 * 1024;
+  try {
+    const stat = statSync(outputFilePath(workspaceDir, pipelineId, stepId));
+    if (stat.size > MAX_OUTPUT_SIZE) return null;
+  } catch { return null; }
+
   try {
     const raw = readFileSync(outputFilePath(workspaceDir, pipelineId, stepId), "utf-8");
     return JSON.parse(raw) as StepOutput;

@@ -3,7 +3,7 @@
  * Uses the same atomic write pattern as task state (tmp + rename).
  */
 
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync, unlinkSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PipelineDefinition, PipelineState, StepExecState } from "./pipeline-types.js";
@@ -69,4 +69,17 @@ export function createPipelineState(
 
 export function outputFileExists(workspaceDir: string, pipelineId: string, stepId: string): boolean {
   return existsSync(outputFilePath(workspaceDir, pipelineId, stepId));
+}
+
+/** Delete all files in .pipeline/{pipelineId}/ then rmdir. Cleanup failures should not crash. */
+export function cleanupPipelineFiles(workspaceDir: string, pipelineId: string): void {
+  try {
+    const dir = pipelineDir(workspaceDir, pipelineId);
+    if (!existsSync(dir)) return;
+    const files = readdirSync(dir);
+    for (const file of files) {
+      try { unlinkSync(join(dir, file)); } catch { /* ignore */ }
+    }
+    try { rmdirSync(dir); } catch { /* ignore */ }
+  } catch { /* cleanup failures should not crash */ }
 }

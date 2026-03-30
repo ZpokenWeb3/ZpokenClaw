@@ -14,6 +14,7 @@ import {
   readPipelineState,
   writePipelineState,
   outputFilePath,
+  cleanupPipelineFiles,
 } from "../pipeline/pipeline-state.js";
 import {
   resolveStartOrder,
@@ -475,6 +476,8 @@ export function registerPipelineTools(api: OpenClawPluginApi) {
       const pipelineId = state.pipelineId;
       state.pipelineId = undefined;
       writeState(workspaceDir, state, sessionKey);
+
+      cleanupPipelineFiles(workspaceDir, pipelineId);
 
       return textResult(
         `Pipeline "${pipelineId}" aborted.${params.reason ? ` Reason: ${params.reason}` : ""}`,

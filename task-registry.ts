@@ -202,6 +202,35 @@ export function getActiveTaskState(
 }
 
 /**
+ * Prune completed tasks older than maxAgeDays from the registry.
+ * Returns count of pruned tasks.
+ */
+export function pruneCompletedTasks(workspaceDir: string, maxAgeDays: number = 7): number {
+  if (!acquireLock(workspaceDir)) return 0;
+
+  try {
+    const registry = readRegistry(workspaceDir);
+    if (!registry) return 0;
+
+    const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+    let pruned = 0;
+
+    for (const [taskId, entry] of Object.entries(registry.tasks)) {
+      if (!entry.completedAt) continue;
+      if (new Date(entry.completedAt).getTime() < cutoff) {
+        delete registry.tasks[taskId];
+        pruned++;
+      }
+    }
+
+    if (pruned > 0) writeRegistry(workspaceDir, registry);
+    return pruned;
+  } finally {
+    releaseLock(workspaceDir);
+  }
+}
+
+/**
  * Write back the active task state for a session.
  * Used by the routing adapter in state.ts.
  */

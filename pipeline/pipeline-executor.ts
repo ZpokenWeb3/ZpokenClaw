@@ -10,6 +10,8 @@
  * The LLM mediates actual sessions_spawn calls (OpenClaw constraint).
  */
 
+import { appendFileSync, existsSync as fsExistsSync, mkdirSync as fsMkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { TaskState } from "../state.js";
 import { addEscalation, touchActivity } from "../state.js";
 import {
@@ -234,6 +236,28 @@ function buildCheckpointPrompt(
   return parts.join("\n");
 }
 
+// ── Pipeline history logging ─────────────────────────────────────────
+
+export function logPipelineCompletion(workspaceDir: string, pipeline: PipelineState): void {
+  try {
+    const memDir = join(workspaceDir, "memory");
+    if (!fsExistsSync(memDir)) fsMkdirSync(memDir, { recursive: true });
+    const today = new Date().toISOString().slice(0, 10);
+    const memFile = join(memDir, `${today}.md`);
+
+    const complete = Object.values(pipeline.steps).filter(s => s.status === "complete").length;
+    const failed = Object.values(pipeline.steps).filter(s => s.status === "failed").length;
+    const skipped = Object.values(pipeline.steps).filter(s => s.status === "skipped").length;
+    const total = pipeline.definition.steps.length;
+    const elapsed = pipeline.completedAt
+      ? Math.round((new Date(pipeline.completedAt).getTime() - new Date(pipeline.startedAt).getTime()) / 1000)
+      : "?";
+
+    const line = `\n- Pipeline ${pipeline.id}: ${pipeline.status} in ${elapsed}s — ${complete}/${total} complete, ${failed} failed, ${skipped} skipped\n`;
+    appendFileSync(memFile, line, "utf-8");
+  } catch { /* cleanup logging should never crash */ }
+}
+
 // ── Main context builder (called from before_prompt_build) ────────────
 
 export function buildPipelineContext(
@@ -249,9 +273,11 @@ export function buildPipelineContext(
   const elapsed = (Date.now() - new Date(pipeline.startedAt).getTime()) / 1000;
   if (elapsed > pipeline.definition.maxDurationSeconds) {
     pipeline.status = "failed";
+    pipeline.completedAt = pipeline.completedAt ?? new Date().toISOString();
     const complete = countByStatus(pipeline, "complete");
     const total = pipeline.definition.steps.length;
     writePipelineState(workspaceDir, pipeline);
+    logPipelineCompletion(workspaceDir, pipeline);
     addEscalation(state, "task_stalled",
       `Pipeline exceeded max duration (${pipeline.definition.maxDurationSeconds}s). ${complete}/${total} steps completed.`);
     return `[PIPELINE TIMEOUT] Exceeded ${pipeline.definition.maxDurationSeconds}s. ${complete}/${total} steps completed. Escalate to user.`;
@@ -315,6 +341,7 @@ export function buildPipelineContext(
     pipeline.completedAt = new Date().toISOString();
     pipeline.turnsWithoutSpawn = 0;
     writePipelineState(workspaceDir, pipeline);
+    logPipelineCompletion(workspaceDir, pipeline);
     touchActivity(state);
     if (pipeline.status === "complete") {
       return `[PIPELINE COMPLETE] ${completeCount} steps finished, ${skippedCount} skipped.\nCall task_eval to validate the combined output.`;
@@ -326,7 +353,9 @@ export function buildPipelineContext(
     const failedId = Object.entries(pipeline.steps).find(([, s]) => s.status === "failed")?.[0];
     pipeline.status = "failed";
     pipeline.failedStepId = failedId;
+    pipeline.completedAt = pipeline.completedAt ?? new Date().toISOString();
     writePipelineState(workspaceDir, pipeline);
+    logPipelineCompletion(workspaceDir, pipeline);
     addEscalation(state, "subagent_failed",
       `Pipeline failed at step "${failedId}": ${pipeline.steps[failedId!]?.lastError}`);
     return `[PIPELINE FAILED] Step "${failedId}" failed after retries: ${pipeline.steps[failedId!]?.lastError}\nEscalate to user or abort with pipeline_abort.`;

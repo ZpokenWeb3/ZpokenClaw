@@ -18,6 +18,7 @@ import { resetTurnState, markAutoSearchDone, markSideConversation } from "../tur
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
 import { buildPipelineContext } from "../pipeline/pipeline-executor.js";
+import { readPipelineState } from "../pipeline/pipeline-state.js";
 
 /** Markers that indicate the message is a sub-agent completion, not a new user question */
 const SUBAGENT_MARKERS = [
@@ -260,6 +261,19 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       // ================================================================
       // 6e. PIPELINE CONTEXT INJECTION (Phase E)
       // ================================================================
+
+      // Check for orphaned pipeline (no activity for 30+ min)
+      if (state?.pipelineId) {
+        const pipeline = readPipelineState(workspaceDir, state.pipelineId);
+        if (pipeline?.status === "running") {
+          const lastActivity = new Date(state.lastActivityAt).getTime();
+          const minsSinceActivity = (Date.now() - lastActivity) / 60000;
+          if (minsSinceActivity > 30) {
+            parts.push("[PIPELINE RECOVERY] Pipeline appears stalled since session restart. Check /pipeline and resume or abort.");
+          }
+        }
+      }
+
       if (state?.pipelineId) {
         const pipelineCtx = buildPipelineContext(workspaceDir, state);
         if (pipelineCtx) {
