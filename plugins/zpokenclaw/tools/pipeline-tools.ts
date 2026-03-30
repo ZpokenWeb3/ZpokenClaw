@@ -21,6 +21,7 @@ import {
   DependencyCycleError,
 } from "../pipeline/pipeline-executor.js";
 import type { PipelineStep, OutputField, StepCondition } from "../pipeline/pipeline-types.js";
+import { listTemplates, getTemplate, instantiateTemplate } from "../pipeline/pipeline-templates.js";
 
 import { writeFileSync, renameSync } from "node:fs";
 
@@ -482,6 +483,111 @@ export function registerPipelineTools(api: OpenClawPluginApi) {
       return textResult(
         `Pipeline "${pipelineId}" aborted.${params.reason ? ` Reason: ${params.reason}` : ""}`,
         true, { pipelineId },
+      );
+    },
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // pipeline_templates — list available pipeline templates
+  // ═══════════════════════════════════════════════════════════════
+  api.registerTool({
+    name: "pipeline_templates",
+    label: "Pipeline Templates",
+    description: `List reusable pipeline templates. Templates define common multi-step workflows.
+Use pipeline_from_template to instantiate one with your parameters.`,
+    parameters: Type.Object({}),
+
+    async execute() {
+      const templates = listTemplates();
+      if (templates.length === 0) {
+        return textResult("No pipeline templates available.", true, { count: 0 });
+      }
+      const lines = templates.map(t =>
+        `**${t.id}** — ${t.name}\n  ${t.description}\n  Parameters: ${t.parameters.map(p => `{{${p}}}`).join(", ")}\n  Steps: ${t.steps.length}`
+      );
+      return textResult(lines.join("\n\n"), true, { count: templates.length });
+    },
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // pipeline_from_template — instantiate a pipeline template
+  // ═══════════════════════════════════════════════════════════════
+  api.registerTool({
+    name: "pipeline_from_template",
+    label: "Pipeline From Template",
+    description: `Create a pipeline from a template by filling in parameters. This calls pipeline_define internally with the template's steps.
+First call pipeline_templates to see available templates and their parameters.`,
+    parameters: Type.Object({
+      template_id: Type.String({ description: "Template ID (e.g. 'research-compare')" }),
+      params: Type.Record(Type.String(), Type.String(), {
+        description: 'Template parameters (e.g. {"topic_a": "React", "topic_b": "Vue"})',
+      }),
+      maxDurationSeconds: Type.Optional(Type.Number({
+        description: "Pipeline timeout override",
+      })),
+    }),
+
+    async execute(_id, params, ctx) {
+      const template = getTemplate(params.template_id);
+      if (!template) {
+        const available = listTemplates().map(t => t.id).join(", ");
+        return textResult(`Template "${params.template_id}" not found. Available: ${available}`, false);
+      }
+
+      // Check all parameters are provided
+      const missing = template.parameters.filter(p => !params.params[p]);
+      if (missing.length > 0) {
+        return textResult(`Missing parameters: ${missing.map(p => `{{${p}}}`).join(", ")}`, false);
+      }
+
+      // Instantiate template into steps
+      const steps = instantiateTemplate(template, params.params);
+
+      // Now delegate to the pipeline_define logic
+      // We'll build the pipeline state directly here
+      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const sessionKey = (ctx as any).sessionKey;
+      const state = readState(workspaceDir);
+
+      if (!state?.active) {
+        return textResult("No active task. Call task_eval(phase=1) first to start a task.", false);
+      }
+      if (!isOwnerSession(workspaceDir, sessionKey)) {
+        return textResult("Not the task owner session.", false);
+      }
+      if (state.pipelineId) {
+        return textResult(`Pipeline already active: ${state.pipelineId}`, false);
+      }
+
+      // Validate DAG
+      try {
+        resolveStartOrder(steps);
+      } catch (err) {
+        if (err instanceof DependencyCycleError) {
+          return textResult(`Template has dependency cycle: ${err.message}`, false);
+        }
+        throw err;
+      }
+
+      // Create pipeline state
+      const pipelineId = `tpl-${template.id}-${Date.now()}`;
+      const definition = {
+        steps,
+        maxDurationSeconds: params.maxDurationSeconds ?? DEFAULT_MAX_DURATION,
+        maxSteps: steps.length,
+        maxConcurrent: DEFAULT_MAX_CONCURRENT,
+      };
+
+      const pipelineState = createPipelineState(pipelineId, state.ownerSessionKey, definition);
+      writePipelineState(workspaceDir, pipelineState);
+
+      state.pipelineId = pipelineId;
+      writeState(workspaceDir, state, sessionKey);
+
+      const stepList = steps.map(s => `  ${s.id} (${s.mode})`).join("\n");
+      return textResult(
+        `Pipeline created from template "${template.name}" (${pipelineId})\n\nSteps:\n${stepList}\n\nParams: ${JSON.stringify(params.params)}`,
+        true, { pipelineId, template: template.id },
       );
     },
   });
