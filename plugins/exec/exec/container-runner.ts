@@ -84,7 +84,7 @@ export async function runInSandbox(
   }
 
   // Build docker run args
-  const containerName = `oc12-exec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const containerName = `zpkn-exec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const args: string[] = [
     "run", "--rm",
     "--name", containerName,

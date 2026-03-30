@@ -2,13 +2,13 @@
   "pluginId": "exec",
   "services": [
     {
-      "id": "oc12-sandbox",
+      "id": "zpkn-sandbox",
       "name": "Execution Sandbox",
       "type": "image",
-      "image": "oc12-sandbox:latest",
+      "image": "zpkn-sandbox:latest",
       "healthCheck": {
         "type": "image-exists",
-        "target": "oc12-sandbox:latest",
+        "target": "zpkn-sandbox:latest",
         "intervalMs": 300000,
         "timeoutMs": 5000,
         "retries": 1,

@@ -9,7 +9,7 @@
     "properties": {
       "imageName": {
         "type": "string",
-        "default": "oc12-sandbox:latest"
+        "default": "zpkn-sandbox:latest"
       },
       "defaultTimeoutSeconds": {
         "type": "number",

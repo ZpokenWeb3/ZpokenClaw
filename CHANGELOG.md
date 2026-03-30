@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Branding cleanup** — Renamed all internal references from `oc12-eval-loop` to `zpokenclaw`. Plugin ID, package name, log prefixes, service IDs all now use `zpokenclaw`.
+- **Branding cleanup** — Renamed all internal references from the old internal name to `zpokenclaw`. Plugin ID, package name, log prefixes, service IDs all now use `zpokenclaw`.
 - **Package metadata** — Updated repository URLs to `ZpokenWeb3/ZpokenClaw`, author to `Zpoken`.
 - **Health monitor defaults** — Removed hardcoded service checks; default checks list is now empty and populated from `service-state.json` or plugin config at runtime.
 

@@ -118,11 +118,11 @@ export function registerOrchestrator(
   let intervalHandle: ReturnType<typeof setInterval> | null = null;
 
   api.registerService({
-    id: "oc12-service-registry-orchestrator",
+    id: "service-registry-orchestrator",
 
     async start(svcCtx) {
       const stateDir = svcCtx.stateDir;
-      svcCtx.logger.info?.(`oc12-service-registry: orchestrator starting (probe interval: ${probeIntervalMs / 1000}s)`);
+      svcCtx.logger.info?.(`service-registry: orchestrator starting (probe interval: ${probeIntervalMs / 1000}s)`);
 
       async function runProbes() {
         const state = readRegistryState(stateDir);
@@ -134,7 +134,7 @@ export function registerOrchestrator(
           // Start always-on services that are stopped
           if (record.declaration.startPolicy === "always" && record.status === "stopped") {
             svcCtx.logger.info?.(
-              `oc12-service-registry: starting always-on service: ${record.declaration.name}`
+              `service-registry: starting always-on service: ${record.declaration.name}`
             );
             const check = canAllocate(state.budget, record.declaration.resources);
             if (check.allowed) {
@@ -145,12 +145,12 @@ export function registerOrchestrator(
                 allocate(state.budget, record.declaration.resources);
               } else {
                 svcCtx.logger.error?.(
-                  `oc12-service-registry: failed to start always-on ${record.declaration.name}: ${result.error}`
+                  `service-registry: failed to start always-on ${record.declaration.name}: ${result.error}`
                 );
               }
             } else {
               svcCtx.logger.error?.(
-                `oc12-service-registry: cannot start always-on ${record.declaration.name}: ${check.reason}`
+                `service-registry: cannot start always-on ${record.declaration.name}: ${check.reason}`
               );
             }
             continue;
@@ -165,7 +165,7 @@ export function registerOrchestrator(
                 record.status = "healthy";
                 allocate(state.budget, record.declaration.resources);
                 svcCtx.logger.info?.(
-                  `oc12-service-registry: image service ${record.declaration.name} is healthy`
+                  `service-registry: image service ${record.declaration.name} is healthy`
                 );
               }
               record.consecutiveFailures = 0;
@@ -213,7 +213,7 @@ export function registerOrchestrator(
               if (wasAllocated) {
                 release(state.budget, record.declaration.resources);
                 svcCtx.logger.info?.(
-                  `oc12-service-registry: released budget for ${record.declaration.name} (${record.declaration.resources.memoryMb}MB)`
+                  `service-registry: released budget for ${record.declaration.name} (${record.declaration.resources.memoryMb}MB)`
                 );
               }
 
@@ -221,7 +221,7 @@ export function registerOrchestrator(
               if (record.autoRestartAttempts < autoRestartRetries) {
                 record.autoRestartAttempts++;
                 svcCtx.logger.warn?.(
-                  `oc12-service-registry: ${record.declaration.name} unhealthy (${record.consecutiveFailures} failures), ` +
+                  `service-registry: ${record.declaration.name} unhealthy (${record.consecutiveFailures} failures), ` +
                   `auto-restart attempt ${record.autoRestartAttempts}/${autoRestartRetries}`
                 );
 
@@ -236,17 +236,17 @@ export function registerOrchestrator(
                     allocate(state.budget, record.declaration.resources);
                   } else {
                     svcCtx.logger.error?.(
-                      `oc12-service-registry: auto-restart failed for ${record.declaration.name}: ${startResult.error}`
+                      `service-registry: auto-restart failed for ${record.declaration.name}: ${startResult.error}`
                     );
                   }
                 } else {
                   svcCtx.logger.error?.(
-                    `oc12-service-registry: cannot restart ${record.declaration.name}: ${check.reason}`
+                    `service-registry: cannot restart ${record.declaration.name}: ${check.reason}`
                   );
                 }
               } else {
                 svcCtx.logger.error?.(
-                  `oc12-service-registry: ${record.declaration.name} exhausted ${autoRestartRetries} restart attempts`
+                  `service-registry: ${record.declaration.name} exhausted ${autoRestartRetries} restart attempts`
                 );
                 // Mark as stopped so budget stays released and we stop retrying
                 record.status = "stopped";
@@ -263,13 +263,13 @@ export function registerOrchestrator(
 
       // Run immediately
       await runProbes().catch(err =>
-        svcCtx.logger.warn?.(`oc12-service-registry: probe error: ${err}`)
+        svcCtx.logger.warn?.(`service-registry: probe error: ${err}`)
       );
 
       // Then every probeIntervalMs
       intervalHandle = setInterval(() => {
         runProbes().catch(err =>
-          svcCtx.logger.warn?.(`oc12-service-registry: probe error: ${err}`)
+          svcCtx.logger.warn?.(`service-registry: probe error: ${err}`)
         );
       }, probeIntervalMs);
     },
@@ -279,7 +279,7 @@ export function registerOrchestrator(
         clearInterval(intervalHandle);
         intervalHandle = null;
       }
-      svcCtx.logger.info?.("oc12-service-registry: orchestrator stopped");
+      svcCtx.logger.info?.("service-registry: orchestrator stopped");
     },
   });
 }

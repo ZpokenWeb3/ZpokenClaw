@@ -150,7 +150,7 @@ export function registerScaffoldTools(api: OpenClawPluginApi, extensionsDir: str
 The plugin is created locally in the extensions directory. Run \`npm install\` in the generated directory, then add the plugin to openclaw.json to activate it.`,
 
     parameters: Type.Object({
-      id: Type.String({ description: 'Plugin ID (e.g. "oc12-my-plugin")' }),
+      id: Type.String({ description: 'Plugin ID (e.g. "my-plugin")' }),
       name: Type.String({ description: 'Human-readable name (e.g. "My Plugin")' }),
       description: Type.String({ description: "What the plugin does" }),
       tools: Type.Optional(Type.Array(

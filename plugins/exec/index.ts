@@ -36,7 +36,7 @@ export default function register(api: OpenClawPluginApi) {
   const defaultWorkspace = `${homeDir}/.openclaw/workspace`;
 
   const execConfig: ExecConfig = {
-    imageName: cfg.imageName ?? "oc12-sandbox:latest",
+    imageName: cfg.imageName ?? "zpkn-sandbox:latest",
     memoryLimitMb: cfg.memoryLimitMb ?? 1024,
     cpuLimit: cfg.cpuLimit ?? 1.0,
     maxConcurrent: cfg.maxConcurrent ?? 5,
