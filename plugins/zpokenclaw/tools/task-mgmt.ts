@@ -16,6 +16,7 @@ import {
 } from "../task-registry.js";
 import type { Criterion } from "../state.js";
 import { listAgentTypes } from "../agent-types.js";
+import { searchTools, getToolEntry, listCategories, getAllTools } from "../tool-registry.js";
 
 export function registerTaskMgmtTools(api: OpenClawPluginApi, maxIterations: number) {
 
@@ -41,6 +42,43 @@ Typed agents get role-specific tool restrictions, behavior rules, and eval crite
       return {
         content: [{ type: "text" as const, text: lines.join("\n\n") }],
         details: { ok: true, count: types.length },
+      };
+    },
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // tool_search — discover platform tools by keyword or category
+  // ═══════════════════════════════════════════════════════════════
+  api.registerTool({
+    name: "tool_search",
+    label: "Search Tools",
+    description: `Search for available tools by keyword or category.
+
+Categories: quality, orchestration, pipeline, infrastructure, execution, files, docker, git, search, meta.
+
+Use this to discover tools before using them. Returns full documentation including parameters.`,
+    parameters: Type.Object({
+      query: Type.String({ description: 'Search keyword or category name (e.g. "docker", "files", "git", "execution")' }),
+    }),
+
+    async execute(_id, params) {
+      const results = searchTools(params.query);
+
+      if (results.length === 0) {
+        const cats = listCategories();
+        const catList = Object.entries(cats).map(([k, v]) => `  ${k} — ${v}`).join("\n");
+        return {
+          content: [{ type: "text" as const, text: `No tools found for "${params.query}".\n\nAvailable categories:\n${catList}` }],
+          details: { ok: true, count: 0 },
+        };
+      }
+
+      const lines = results.map(t =>
+        `**${t.name}** (${t.plugin})\n  ${t.fullDescription}\n  Parameters: ${t.parameters}`
+      );
+      return {
+        content: [{ type: "text" as const, text: lines.join("\n\n") }],
+        details: { ok: true, count: results.length },
       };
     },
   });
