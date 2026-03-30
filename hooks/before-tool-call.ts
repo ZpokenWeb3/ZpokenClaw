@@ -31,7 +31,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
       // ═══════════════════════════════════════════════════════════
       // WEB_SEARCH: Phase-aware mode injection
       // ═══════════════════════════════════════════════════════════
-      if (event.toolName === "web_search") {
+      if (event.toolName === "oc_web_search") {
         const params = { ...(event.params ?? {}) } as Record<string, any>;
 
         // Only inject if mode is not explicitly set by the agent
