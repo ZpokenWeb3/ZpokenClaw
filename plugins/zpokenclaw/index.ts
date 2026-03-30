@@ -29,6 +29,7 @@ import { registerSubagentEndedHook } from "./hooks/subagent-ended.js";
 import { registerLoopCommands } from "./commands/loop-commands.js";
 import { registerHealthMonitor } from "./services/health-monitor.js";
 import type { JudgeConfig, JudgeApiFormat } from "./llm-judge.js";
+import { setCustomTypes, type AgentType } from "./agent-types.js";
 
 interface PluginConfig {
   mode?: GateMode;
@@ -43,6 +44,7 @@ interface PluginConfig {
   judgeModel?: string;
   judgeTimeoutMs?: number;
   judgeConfidenceThreshold?: number;
+  agentTypes?: AgentType[];
 }
 
 export default function register(api: OpenClawPluginApi) {
@@ -50,6 +52,12 @@ export default function register(api: OpenClawPluginApi) {
 
   const mode: GateMode = cfg.mode ?? "strict";
   const maxIterations = cfg.maxIterations ?? 2;
+
+  // ── Agent types ────────────────────────────────────────────────────
+  if (cfg.agentTypes?.length) {
+    setCustomTypes(cfg.agentTypes);
+    api.logger.info?.(`zpokenclaw v2: loaded ${cfg.agentTypes.length} custom agent type(s)`);
+  }
 
   // ── Resolve LLM Judge config from provider ────────────────────────
   const judgeProviderKey = cfg.judgeProvider ?? "qwen-9b";

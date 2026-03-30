@@ -21,6 +21,7 @@ import { readState, isOwnerSession } from "../state.js";
 import { getPendingSpawnStep } from "../pipeline/pipeline-executor.js";
 import { setPendingPipelineStepId } from "../turn-state.js";
 import { getCapturedModel } from "../turn-state.js";
+import { getAgentType, buildTypeInstructions } from "../agent-types.js";
 
 /** Phases where deep search is appropriate */
 const DEEP_SEARCH_PHASES = new Set([2]); // Phase 2 = RESEARCH
@@ -79,7 +80,24 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
       }
 
       // =================================================================
-      // 3. CRITERIA INJECTION — append output requirements to task prompt
+      // 3. AGENT TYPE INJECTION — role-specific tools + behavior rules
+      // =================================================================
+      if (typeof params.task === "string") {
+        const typeMatch = params.task.match(/\[type:(\w+)\]/i);
+        if (typeMatch) {
+          const typeId = typeMatch[1].toLowerCase();
+          const agentType = getAgentType(typeId);
+          if (agentType) {
+            params.task = params.task.replace(/\[type:\w+\]/i, "").trim();
+            params.task += buildTypeInstructions(agentType);
+            modified = true;
+            api.logger.info?.(`zpokenclaw: injected agent type "${typeId}" (${agentType.tools.length} tools) into spawn`);
+          }
+        }
+      }
+
+      // =================================================================
+      // 4. CRITERIA INJECTION — append output requirements to task prompt
       // =================================================================
       const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (ctx as any).sessionKey;

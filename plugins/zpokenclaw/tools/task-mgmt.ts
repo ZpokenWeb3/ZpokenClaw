@@ -15,8 +15,36 @@ import {
   readRegistry,
 } from "../task-registry.js";
 import type { Criterion } from "../state.js";
+import { listAgentTypes } from "../agent-types.js";
 
 export function registerTaskMgmtTools(api: OpenClawPluginApi, maxIterations: number) {
+
+  // ═══════════════════════════════════════════════════════════════
+  // agent_types — list available agent types for sub-agent spawning
+  // ═══════════════════════════════════════════════════════════════
+  api.registerTool({
+    name: "agent_types",
+    label: "List Agent Types",
+    description: `List available agent types for typed sub-agent spawning.
+
+When spawning a sub-agent with sessions_spawn, prefix the task with [type:ID] to assign a role.
+Example: sessions_spawn(task="[type:coder] Write unit tests for auth module")
+
+Typed agents get role-specific tool restrictions, behavior rules, and eval criteria.`,
+    parameters: Type.Object({}),
+
+    async execute() {
+      const types = listAgentTypes();
+      const lines = types.map(t =>
+        `**${t.id}** — ${t.name}\n  Tools: ${t.tools.join(", ")}\n  Focus: ${t.evalHints}`
+      );
+      return {
+        content: [{ type: "text" as const, text: lines.join("\n\n") }],
+        details: { ok: true, count: types.length },
+      };
+    },
+  });
+
   // ═══════════════════════════════════════════════════════════════
   // task_create — create a new concurrent task
   // ═══════════════════════════════════════════════════════════════
