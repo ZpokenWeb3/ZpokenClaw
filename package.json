@@ -1,16 +1,16 @@
 {
-  "name": "oc12-eval-loop",
-  "version": "2.0.0",
+  "name": "zpokenclaw",
+  "version": "2.7.0",
   "description": "Evaluator-optimizer loop plugin for OpenClaw — three-layer quality gates (structural checks, pattern matching, LLM-as-Judge) that enforce agent output quality at every phase boundary.",
-  "author": "Anton Yezhov",
+  "author": "Zpoken",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yezhovanton/oc12-eval-loop"
+    "url": "https://github.com/ZpokenWeb3/ZpokenClaw"
   },
-  "homepage": "https://github.com/yezhovanton/oc12-eval-loop#readme",
+  "homepage": "https://github.com/ZpokenWeb3/ZpokenClaw#readme",
   "bugs": {
-    "url": "https://github.com/yezhovanton/oc12-eval-loop/issues"
+    "url": "https://github.com/ZpokenWeb3/ZpokenClaw/issues"
   },
   "keywords": [
     "openclaw",

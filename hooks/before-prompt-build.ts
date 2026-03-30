@@ -303,7 +303,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
 
         parts.push([
-          `[ACTIVE TASK — oc12-eval-loop]`,
+          `[ACTIVE TASK — zpokenclaw]`,
           `Original request: "${state.originalRequest}"`,
           `Phase: ${state.phase} (${phaseName}) | Iteration: ${iteration}/${state.maxIterations}`,
           `Criteria (${unmetCount} unmet):`,
@@ -320,7 +320,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       // ================================================================
       if (!state?.active && looksNonTrivial(prompt)) {
         parts.push([
-          `[oc12-eval-loop REMINDER]`,
+          `[zpokenclaw REMINDER]`,
           `This message looks like a non-trivial task. Before responding:`,
           `1. Define measurable success criteria for the output`,
           `2. Call task_eval(phase=1) with the original request and criteria`,
@@ -359,7 +359,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       if (parts.length === 0) return;
       return { prependContext: parts.join("\n\n") };
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: before_prompt_build error: ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: before_prompt_build error: ${String(err)}`);
     }
   }, { priority: 50 });
 }

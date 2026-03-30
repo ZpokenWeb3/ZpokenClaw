@@ -59,7 +59,7 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
           markErrorLoopBroken(rep.count);
 
           api.logger.warn?.(
-            `oc12-eval-loop: ERROR LOOP DETECTED (${rep.count}x) — flagged for breaker injection`
+            `zpokenclaw: ERROR LOOP DETECTED (${rep.count}x) — flagged for breaker injection`
           );
 
           // Add escalation to state
@@ -72,7 +72,7 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
           }
         } else if (rep.repeated) {
           api.logger.warn?.(
-            `oc12-eval-loop: error repeat detected (${rep.count}x) — approaching loop threshold`
+            `zpokenclaw: error repeat detected (${rep.count}x) — approaching loop threshold`
           );
         }
       }
@@ -88,7 +88,7 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
         const state = readState(workspaceDir);
         if (state?.pipelineId) {
           recordStepChildSession(workspaceDir, state.pipelineId, pendingStepId, childSessionKey);
-          api.logger.info?.(`oc12-eval-loop: pipeline step "${pendingStepId}" mapped to child ${childSessionKey.slice(-12)}`);
+          api.logger.info?.(`zpokenclaw: pipeline step "${pendingStepId}" mapped to child ${childSessionKey.slice(-12)}`);
         }
         clearPendingPipelineStepId();
       }

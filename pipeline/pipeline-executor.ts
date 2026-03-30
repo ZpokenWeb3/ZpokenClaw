@@ -26,7 +26,7 @@ import type { PipelineState, PipelineStep, StepOutput } from "./pipeline-types.j
 // Re-export for integration hooks
 export { outputFileExists } from "./pipeline-state.js";
 
-// ── Topological sort (adapted from oc12-service-registry/dependency-resolver.ts) ──
+// ── Topological sort (adapted from service-registry/dependency-resolver.ts) ──
 
 interface HasDeps { id: string; dependsOn: string[] }
 

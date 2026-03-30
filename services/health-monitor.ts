@@ -41,30 +41,9 @@ const STATE_FILE = "service-state.json";
 const CHECK_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes (was 15 min — Gap #4)
 const MAX_ALERT_FAILURES = 2; // Alert after 2 consecutive failures
 
-/** Default services to monitor (based on known OpenClaw infrastructure) */
+/** Default services to monitor — empty by default, populated from service-state.json or config */
 function getDefaultChecks(): ServiceCheck[] {
-  return [
-    {
-      id: "openclaw-gateway",
-      name: "OpenClaw Gateway",
-      type: "port",
-      target: "127.0.0.1:18789",
-      status: "unknown",
-      lastChecked: "",
-      failCount: 0,
-      alerted: false,
-    },
-    {
-      id: "claude-proxy",
-      name: "Claude Code Proxy",
-      type: "port",
-      target: "127.0.0.1:42069",
-      status: "unknown",
-      lastChecked: "",
-      failCount: 0,
-      alerted: false,
-    },
-  ];
+  return [];
 }
 
 function statePath(stateDir: string): string {
@@ -163,21 +142,21 @@ export function registerHealthMonitor(api: OpenClawPluginApi) {
   let intervalHandle: ReturnType<typeof setInterval> | null = null;
 
   api.registerService({
-    id: "oc12-eval-loop-health-monitor",
+    id: "zpokenclaw-health-monitor",
 
     async start(svcCtx) {
       const stateDir = svcCtx.stateDir;
 
-      // Defer to oc12-service-registry if it's running (it handles 60s probes + auto-restart)
+      // Defer to service-registry if it's running (it handles 60s probes + auto-restart)
       const registryStatePath = join(stateDir, "service-registry.json");
       if (existsSync(registryStatePath)) {
         svcCtx.logger.info?.(
-          "oc12-eval-loop-health-monitor: deferring to oc12-service-registry (detected service-registry.json)"
+          "zpokenclaw-health-monitor: deferring to service-registry (detected service-registry.json)"
         );
         return;
       }
 
-      svcCtx.logger.info?.("oc12-eval-loop-health-monitor: starting (interval: 2min)");
+      svcCtx.logger.info?.("zpokenclaw-health-monitor: starting (interval: 2min)");
 
       async function runChecks() {
         const state = readServiceState(stateDir);
@@ -219,7 +198,7 @@ export function registerHealthMonitor(api: OpenClawPluginApi) {
         const down = state.checks.filter(c => c.status === "down");
         if (down.length > 0) {
           svcCtx.logger.warn?.(
-            `oc12-eval-loop-health-monitor: ${down.length} service(s) down: ` +
+            `zpokenclaw-health-monitor: ${down.length} service(s) down: ` +
             down.map(c => `${c.name}(${c.message})`).join(", ")
           );
         }
@@ -227,13 +206,13 @@ export function registerHealthMonitor(api: OpenClawPluginApi) {
 
       // Run immediately on start
       await runChecks().catch(err =>
-        svcCtx.logger.warn?.(`oc12-eval-loop-health-monitor: check error: ${err}`)
+        svcCtx.logger.warn?.(`zpokenclaw-health-monitor: check error: ${err}`)
       );
 
       // Then every 15 minutes
       intervalHandle = setInterval(() => {
         runChecks().catch(err =>
-          svcCtx.logger.warn?.(`oc12-eval-loop-health-monitor: check error: ${err}`)
+          svcCtx.logger.warn?.(`zpokenclaw-health-monitor: check error: ${err}`)
         );
       }, CHECK_INTERVAL_MS);
     },
@@ -243,7 +222,7 @@ export function registerHealthMonitor(api: OpenClawPluginApi) {
         clearInterval(intervalHandle);
         intervalHandle = null;
       }
-      svcCtx.logger.info?.("oc12-eval-loop-health-monitor: stopped");
+      svcCtx.logger.info?.("zpokenclaw-health-monitor: stopped");
     },
   });
 }

@@ -104,7 +104,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       if (!state?.active && isLongResponse(outContent) && isSubstantiveReply(outContent)) {
         if (mode === "strict" || mode === "soft") {
           const warning = `\n\n💡 _[eval-loop] This response was not validated against success criteria. Consider if task_eval should have been used._`;
-          api.logger.info?.("oc12-eval-loop: Gate 0 — long response without eval state");
+          api.logger.info?.("zpokenclaw: Gate 0 — long response without eval state");
           return { content: outContent + warning };
         }
       }
@@ -117,17 +117,17 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
         switch (mode) {
           case "strict":
-            api.logger.warn?.("oc12-eval-loop: Gate 1 BLOCKED — no context loaded (context: " + getContextSummary() + ")");
+            api.logger.warn?.("zpokenclaw: Gate 1 BLOCKED — no context loaded (context: " + getContextSummary() + ")");
             // Even when blocking, include escalations if any were appended
             if (outContent !== content) {
               return { content: `⏳ [eval-loop] Loading context before responding...` + `\n\n---\n` + outContent.slice(content.length) };
             }
             return { content: `⏳ [eval-loop] Loading context before responding — search memory, read workspace files, or gather information first...` };
           case "soft":
-            api.logger.warn?.("oc12-eval-loop: Gate 1 WARNING — no context loaded (context: " + getContextSummary() + ")");
+            api.logger.warn?.("zpokenclaw: Gate 1 WARNING — no context loaded (context: " + getContextSummary() + ")");
             return { content: outContent + warning };
           case "audit":
-            api.logger.info?.("oc12-eval-loop: Gate 1 audit — no context loaded (context: " + getContextSummary() + ")");
+            api.logger.info?.("zpokenclaw: Gate 1 audit — no context loaded (context: " + getContextSummary() + ")");
             break;
         }
       }
@@ -142,16 +142,16 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
           switch (mode) {
             case "strict":
-              api.logger.warn?.(`oc12-eval-loop: Gate 2 BLOCKED — repetition (${rep.count}x)`);
+              api.logger.warn?.(`zpokenclaw: Gate 2 BLOCKED — repetition (${rep.count}x)`);
               if (outContent !== content) {
                 return { content: `🔄 [eval-loop] Loop detected — switching approach...` + `\n\n---\n` + outContent.slice(content.length) };
               }
               return { content: `🔄 [eval-loop] Loop detected — switching approach...` };
             case "soft":
-              api.logger.warn?.(`oc12-eval-loop: Gate 2 WARNING — repetition (${rep.count}x)`);
+              api.logger.warn?.(`zpokenclaw: Gate 2 WARNING — repetition (${rep.count}x)`);
               return { content: outContent + warning };
             case "audit":
-              api.logger.info?.(`oc12-eval-loop: Gate 2 audit — repetition (${rep.count}x)`);
+              api.logger.info?.(`zpokenclaw: Gate 2 audit — repetition (${rep.count}x)`);
               break;
           }
         }
@@ -170,7 +170,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       if (state.skipGate) {
         state.skipGate = false;
         writeState(workspaceDir, state);
-        api.logger.info?.("oc12-eval-loop: Gate 3 — skip override active, passing through");
+        api.logger.info?.("zpokenclaw: Gate 3 — skip override active, passing through");
         return outContent !== content ? { content: outContent } : undefined;
       }
 
@@ -194,7 +194,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         case "strict": {
           // REPLACE, don't cancel — save original for recovery
           api.logger.warn?.(
-            `oc12-eval-loop: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
           );
           state.lastBlocked = {
             content: content.slice(0, 5000), // Cap at 5KB
@@ -213,14 +213,14 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         }
         case "soft":
           api.logger.warn?.(
-            `oc12-eval-loop: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
           );
           return {
             content: outContent + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
           };
         case "audit":
           api.logger.info?.(
-            `oc12-eval-loop: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
+            `zpokenclaw: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
           );
           return outContent !== content ? { content: outContent } : undefined;
       }
@@ -233,7 +233,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
         if (selfStep) {
           const sid: string = selfStep!.id;
           if (!outputFileExists(workspaceDir, pid, sid)) {
-            api.logger.info?.("oc12-eval-loop: Gate 4 — self-step output file missing, blocking");
+            api.logger.info?.("zpokenclaw: Gate 4 — self-step output file missing, blocking");
             return {
               content: "[pipeline] Self-step \"" + sid + "\" requires output. Write to .pipeline/" + pid + "/" + sid + ".output.json before responding.",
             };
@@ -242,7 +242,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       }
 
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: message_sending error (failing open): ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: message_sending error (failing open): ${String(err)}`);
     }
   }, { priority: 50 });
 }

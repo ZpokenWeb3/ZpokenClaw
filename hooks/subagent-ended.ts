@@ -77,7 +77,7 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
         }
 
         api.logger.warn?.(
-          `oc12-eval-loop: sub-agent ${childKey} ended with ${outcome} (retry ${retryCount})` +
+          `zpokenclaw: sub-agent ${childKey} ended with ${outcome} (retry ${retryCount})` +
           (reason ? `: ${reason}` : "")
         );
       } else {
@@ -86,14 +86,14 @@ export function registerSubagentEndedHook(api: OpenClawPluginApi) {
           state.lastSubagentFailure = undefined;
         }
         api.logger.info?.(
-          `oc12-eval-loop: sub-agent ${childKey} completed (${outcome})` +
+          `zpokenclaw: sub-agent ${childKey} completed (${outcome})` +
           (duration ? ` in ${duration}ms` : "")
         );
       }
 
       writeState(workspaceDir, state);
     } catch (err) {
-      api.logger.warn?.(`oc12-eval-loop: subagent_ended error: ${String(err)}`);
+      api.logger.warn?.(`zpokenclaw: subagent_ended error: ${String(err)}`);
     }
   }, { priority: 50 });
 }
