@@ -119,6 +119,12 @@ Allowed directories: ${allowedDirs.join(", ")}`,
         return { content: [{ type: "text" as const, text: check.error! }], details: { ok: false } };
       }
       try {
+        if (!params.old_text) {
+          return {
+            content: [{ type: "text" as const, text: "Error: old_text must not be empty." }],
+            details: { ok: false, reason: "empty_old_text" },
+          };
+        }
         const content = readFileSync(check.resolvedPath, "utf-8");
         if (!content.includes(params.old_text)) {
           return {
@@ -267,10 +273,18 @@ Allowed directories: ${allowedDirs.join(", ")}`,
         });
 
         if (grepResult.status === 1) {
-          // grep exit 1 = no matches
           return {
             content: [{ type: "text" as const, text: "No matches found." }],
             details: { ok: true, count: 0 },
+          };
+        }
+
+        if (grepResult.status !== null && grepResult.status > 1) {
+          // grep exit 2+ = error (bad pattern, inaccessible path, etc.)
+          const errMsg = ((grepResult.stderr as string) ?? "").trim();
+          return {
+            content: [{ type: "text" as const, text: `Search error: ${errMsg || "grep returned status " + grepResult.status}` }],
+            details: { ok: false },
           };
         }
 

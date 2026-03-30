@@ -15,7 +15,7 @@ interface ToolDef {
 
 /** Escape a string for safe embedding in generated TypeScript string literals */
 function escapeTs(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
+  return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
 }
 
 function generateIndexTs(pluginId: string, tools: ToolDef[]): string {
@@ -43,7 +43,7 @@ function generateToolsTs(tools: ToolDef[]): string {
     const params = t.parameters.map(p => {
       const typeFn = p.type === "number" ? "Type.Number" :
                      p.type === "boolean" ? "Type.Boolean" :
-                     p.type === "array" ? "Type.Array(Type.String()," : "Type.String";
+                     p.type === "array" ? "Type.Array(Type.String())" : "Type.String";
       const wrap = p.required === false ? `Type.Optional(${typeFn}({ description: "${escapeTs(p.description)}" }))` :
                    `${typeFn}({ description: "${escapeTs(p.description)}" })`;
       return `      ${escapeTs(p.name)}: ${wrap},`;
@@ -150,7 +150,7 @@ export function registerScaffoldTools(api: OpenClawPluginApi, extensionsDir: str
 The plugin is created locally in the extensions directory. Run \`npm install\` in the generated directory, then add the plugin to openclaw.json to activate it.`,
 
     parameters: Type.Object({
-      id: Type.String({ description: 'Plugin ID (e.g. "my-plugin")' }),
+      id: Type.String({ description: 'Plugin ID (e.g. "oc12-my-plugin")' }),
       name: Type.String({ description: 'Human-readable name (e.g. "My Plugin")' }),
       description: Type.String({ description: "What the plugin does" }),
       tools: Type.Optional(Type.Array(

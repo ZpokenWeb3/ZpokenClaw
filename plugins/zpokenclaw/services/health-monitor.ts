@@ -10,7 +10,7 @@
  * before_prompt_build reads alerts on heartbeat turns.
  */
 
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createConnection } from "node:net";
@@ -88,15 +88,17 @@ export function readServiceAlerts(stateDir: string): string | null {
 // ── Probe functions ─────────────────────────────────────────────────
 
 function probeSystemd(unit: string): { ok: boolean; message: string } {
-  try {
-    const result = execSync(
-      `systemctl --user is-active ${unit} 2>/dev/null || systemctl is-active ${unit} 2>/dev/null`,
-      { encoding: "utf-8", timeout: 5000 }
-    ).trim();
-    return { ok: result === "active", message: result };
-  } catch {
-    return { ok: false, message: "unit not found or inactive" };
-  }
+  // Try user-level first, then system-level
+  const r1 = spawnSync("systemctl", ["--user", "is-active", unit], {
+    encoding: "utf-8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (r1.status === 0) return { ok: true, message: ((r1.stdout as string) ?? "").trim() };
+
+  const r2 = spawnSync("systemctl", ["is-active", unit], {
+    encoding: "utf-8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const msg = ((r2.stdout as string) ?? "").trim();
+  return { ok: r2.status === 0, message: msg || "unit not found or inactive" };
 }
 
 function probePort(target: string): Promise<{ ok: boolean; message: string }> {

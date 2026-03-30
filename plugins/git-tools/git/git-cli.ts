@@ -64,7 +64,10 @@ export function gitLog(cwd: string, count: number, oneline: boolean): string {
 }
 
 export function gitAdd(cwd: string, paths: string[]): { ok: boolean; output: string } {
-  const r = git(["add", ...paths], cwd);
+  if (paths.length === 0) {
+    return { ok: false, output: "Error: no files specified. Provide explicit file paths to stage." };
+  }
+  const r = git(["add", "--", ...paths], cwd);
   return { ok: r.ok, output: r.ok ? "Staged" : r.stderr };
 }
 

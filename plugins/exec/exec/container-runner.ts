@@ -5,7 +5,7 @@
  * automatically removed on exit. Output is captured and truncated if needed.
  */
 
-import { spawn, execSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { resolveMounts, type AccessMode } from "./mount-resolver.js";
 
 export interface ExecConfig {
@@ -157,7 +157,7 @@ export async function runInSandbox(
           const bytes = Buffer.from(output, "utf-8");
           output = "[... output truncated — showing last " +
             Math.round(config.outputMaxBytes / 1024) + "KB ...]\n" +
-            bytes.subarray(bytes.length - config.outputMaxBytes + 200).toString("utf-8");
+            bytes.subarray(Math.max(0, bytes.length - config.outputMaxBytes)).toString("utf-8");
           truncated = true;
         }
       }
@@ -172,7 +172,7 @@ export async function runInSandbox(
           killed = true;
           // Force-kill the container (docker run --rm handles cleanup)
           try {
-            execSync(`docker kill ${containerName}`, { timeout: 5000, stdio: "ignore" });
+            spawnSync("docker", ["kill", containerName], { timeout: 5000, stdio: "ignore" });
           } catch { /* container may have already exited */ }
         }
       }, (request.timeoutSeconds + 5) * 1000);
