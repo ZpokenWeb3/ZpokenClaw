@@ -1,5 +1,5 @@
 {
-  "name": "zpokenclaw-plugin-scaffold",
+  "name": "plugin-scaffold",
   "version": "1.0.0",
   "description": "Plugin generator for OpenClaw agents.",
   "author": "Zpoken",

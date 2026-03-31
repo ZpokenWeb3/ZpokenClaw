@@ -68,8 +68,29 @@ export default function register(api: OpenClawPluginApi) {
 
   const judgeApiFormat = String(judgeProvider?.api ?? "openai-completions") as JudgeApiFormat;
 
+  // ── Validate judge configuration (loud) ────────────────────────
+  const judgeWanted = cfg.enableLlmJudge !== false;
+  if (judgeWanted && !judgeProvider) {
+    api.logger.warn?.(
+      `zpokenclaw: judgeProvider="${judgeProviderKey}" not found in models.providers — ` +
+      `LLM judge DISABLED. Add a matching provider or set enableLlmJudge=false to silence this.`
+    );
+  } else if (judgeWanted && !judgeProvider?.baseUrl) {
+    api.logger.warn?.(
+      `zpokenclaw: judgeProvider="${judgeProviderKey}" has no baseUrl — LLM judge DISABLED.`
+    );
+  } else if (judgeWanted && judgeModels && cfg.judgeModel) {
+    const modelMatch = judgeModels.find((m) => m.id === cfg.judgeModel);
+    if (!modelMatch) {
+      api.logger.warn?.(
+        `zpokenclaw: judgeModel="${cfg.judgeModel}" not found in provider "${judgeProviderKey}" ` +
+        `— falling back to first model "${judgeModels[0]?.id}".`
+      );
+    }
+  }
+
   const judgeConfig: JudgeConfig = {
-    enabled: cfg.enableLlmJudge !== false && !!judgeProvider?.baseUrl,
+    enabled: judgeWanted && !!judgeProvider?.baseUrl,
     baseUrl: String(judgeProvider?.baseUrl ?? ""),
     apiKey: String(judgeProvider?.apiKey ?? ""),
     model: cfg.judgeModel ?? String(judgeModels?.[0]?.id ?? ""),

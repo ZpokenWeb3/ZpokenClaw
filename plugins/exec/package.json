@@ -1,5 +1,5 @@
 {
-  "name": "zpokenclaw-exec",
+  "name": "exec",
   "version": "1.0.0",
   "description": "Docker-based sandboxed command execution plugin for OpenClaw.",
   "author": "Zpoken",

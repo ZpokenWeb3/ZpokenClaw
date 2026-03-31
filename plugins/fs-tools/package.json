@@ -1,5 +1,5 @@
 {
-  "name": "zpokenclaw-fs-tools",
+  "name": "fs-tools",
   "version": "1.0.0",
   "description": "Native file system tools for OpenClaw agents with path security.",
   "author": "Zpoken",

@@ -1,5 +1,5 @@
 {
-  "name": "zpokenclaw-docker-mgmt",
+  "name": "docker-mgmt",
   "version": "1.0.0",
   "description": "Docker container management plugin for OpenClaw agents.",
   "author": "Zpoken",

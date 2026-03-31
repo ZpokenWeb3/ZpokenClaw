@@ -23,14 +23,33 @@ Each plugin is independently installable. Copy the plugin directory to `~/.openc
 ## Quick Start
 
 ```bash
-# Install a single plugin
+# Install all plugins, dependencies, and patch openclaw.json (~6 seconds)
+./install.sh --judge-provider claude
+
+# Restart the gateway to load plugins
+openclaw gateway restart
+
+# Verify everything is healthy (41 checks)
+./doctor.sh
+```
+
+**Options:**
+- `--link` — Symlink plugins instead of copying (dev mode)
+- `--no-deps` — Skip `npm install`
+- `--judge-provider PROVIDER` — Set LLM judge provider (auto-detected if omitted)
+- `--workspace DIR` — Override workspace directory
+
+**Single plugin install:**
+```bash
 cp -r plugins/zpokenclaw ~/.openclaw/extensions/zpokenclaw
 cd ~/.openclaw/extensions/zpokenclaw && npm install
-
-# Enable in openclaw.json
-# { "plugins": { "entries": { "zpokenclaw": { "enabled": true } } } }
-
+# Add to openclaw.json plugins.entries with id matching openclaw.plugin.json "id" field
 openclaw gateway restart
+```
+
+**Troubleshooting:**
+```bash
+./doctor.sh --fix    # auto-repair common issues
 ```
 
 ## Architecture

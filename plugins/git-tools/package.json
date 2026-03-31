@@ -1,5 +1,5 @@
 {
-  "name": "zpokenclaw-git-tools",
+  "name": "git-tools",
   "version": "1.0.0",
   "description": "Git operations plugin for OpenClaw agents.",
   "author": "Zpoken",
