@@ -49,7 +49,7 @@ export interface JudgeCircuit {
 
 export interface EscalationEntry {
   id: string;
-  type: "judge_unreliable" | "subagent_failed" | "error_loop" | "service_down" | "task_stalled" | "pipeline_step_failed" | "pipeline_timeout" | "pipeline_stalled";
+  type: "judge_unreliable" | "subagent_failed" | "error_loop" | "service_down" | "task_stalled" | "task_interrupted" | "pipeline_step_failed" | "pipeline_timeout" | "pipeline_stalled";
   summary: string;
   timestamp: string;
   delivered: boolean;
@@ -98,6 +98,14 @@ export interface TaskState {
   lastSubagentFailure?: SubagentFailure;
   // Timestamp of last activity (for stall detection)
   lastActivityAt: string;
+  // Timestamp of last turn completion (for session gap detection)
+  lastTurnEndedAt?: string;
+  // Interruption tracking — set when session aborts or long gap detected
+  interruptedAt?: string;
+  interruptedReason?: string;
+  // Persistent exec error counter (survives turn resets, unlike turn-state)
+  consecutiveExecErrors: number;
+  lastExecErrorFingerprint?: string;
   // Active pipeline ID (Phase E — execution pipeline layer)
   pipelineId?: string;
 }
@@ -118,6 +126,9 @@ function backfillState(state: TaskState): TaskState {
   }
   if (!state.lastActivityAt) {
     state.lastActivityAt = state.lastEvalAt ?? state.createdAt ?? new Date().toISOString();
+  }
+  if (typeof state.consecutiveExecErrors !== "number") {
+    state.consecutiveExecErrors = 0;
   }
   return state;
 }
@@ -198,6 +209,40 @@ export function touchActivity(state: TaskState): void {
   state.lastActivityAt = new Date().toISOString();
 }
 
+/** Mark the end of a turn — used for session gap detection on next resume. */
+export function markTurnEnded(state: TaskState): void {
+  state.lastTurnEndedAt = new Date().toISOString();
+}
+
+/** Mark task as interrupted (abort, timeout, long gap). */
+export function markInterrupted(state: TaskState, reason: string): void {
+  state.interruptedAt = new Date().toISOString();
+  state.interruptedReason = reason;
+}
+
+/** Clear interruption flag (after agent verifies state and resumes). */
+export function clearInterruption(state: TaskState): void {
+  state.interruptedAt = undefined;
+  state.interruptedReason = undefined;
+}
+
+/** Record an exec error against persistent state. Returns new count. */
+export function recordExecError(state: TaskState, fingerprint: string): number {
+  if (state.lastExecErrorFingerprint === fingerprint) {
+    state.consecutiveExecErrors++;
+  } else {
+    state.consecutiveExecErrors = 1;
+    state.lastExecErrorFingerprint = fingerprint;
+  }
+  return state.consecutiveExecErrors;
+}
+
+/** Reset persistent exec error counter. */
+export function clearExecErrors(state: TaskState): void {
+  state.consecutiveExecErrors = 0;
+  state.lastExecErrorFingerprint = undefined;
+}
+
 /**
  * Check if the given session is the owner of the active task state.
  * Returns true if no state exists (no restriction) or if session matches.
@@ -231,5 +276,6 @@ export function createInitialState(
     judgeCircuit: { consecutiveFailures: 0, circuitOpen: false },
     pendingEscalations: [],
     lastActivityAt: now,
+    consecutiveExecErrors: 0,
   };
 }

@@ -19,7 +19,7 @@ import {
   getPendingPipelineStepId,
   clearPendingPipelineStepId,
 } from "../turn-state.js";
-import { readState, writeState, addEscalation } from "../state.js";
+import { readState, writeState, addEscalation, recordExecError, clearExecErrors } from "../state.js";
 import { recordStepChildSession } from "../pipeline/pipeline-executor.js";
 
 /** Shell commands that indicate context-loading (grep, find, cat, head, etc.) */
@@ -46,34 +46,62 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
     }
 
     // Track exec errors for loop detection (Gap #3)
-    // Sets turn-state flag consumed by tool_result_persist + before_prompt_build
+    // Uses BOTH turn-state (for within-turn detection) AND persistent state
+    // (for cross-turn detection in cron/heartbeat cycles).
     if (event.toolName === "exec" && event.result) {
       const resultStr = typeof event.result === "string" ? event.result : JSON.stringify(event.result);
       const hasError = resultStr.includes("error") || resultStr.includes("Error") ||
                        resultStr.includes("Traceback") || resultStr.includes("exit code");
       if (hasError) {
         recordError(resultStr);
+
+        // ── Turn-state detection (same turn, fast loop) ──
         const rep = isRepeatedError(resultStr);
         if (rep.repeated && rep.count >= 3) {
-          // Flag for tool_result_persist + before_prompt_build to act on
           markErrorLoopBroken(rep.count);
-
           api.logger.warn?.(
             `zpokenclaw: ERROR LOOP DETECTED (${rep.count}x) — flagged for breaker injection`
           );
+        }
 
-          // Add escalation to state
-          const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
-          const state = readState(workspaceDir);
-          if (state?.active) {
+        // ── Persistent state detection (cross-turn, survives cron cycles) ──
+        const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
+        const state = readState(workspaceDir);
+        if (state?.active) {
+          const fp = resultStr.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 200);
+          const persistentCount = recordExecError(state, fp);
+
+          if (persistentCount >= 3) {
+            // 3+ across turns: full breaker
+            markErrorLoopBroken(persistentCount);
             addEscalation(state, "error_loop",
-              `Same exec error repeated ${rep.count} times. Agent forced to change approach.`);
-            writeState(workspaceDir, state);
+              `Same exec error repeated ${persistentCount} times (across turns). Agent forced to change approach.`);
+            api.logger.warn?.(
+              `zpokenclaw: PERSISTENT ERROR LOOP (${persistentCount}x across turns) — breaker + escalation`
+            );
+          } else if (persistentCount >= 2) {
+            // 2+ across turns: escalate to user (don't just log!)
+            const alreadyEscalated = state.pendingEscalations?.some(
+              e => e.type === "error_loop" && !e.delivered
+            );
+            if (!alreadyEscalated) {
+              addEscalation(state, "error_loop",
+                `Exec error repeated ${persistentCount} times across turns. Likely stuck in a loop — needs attention.`);
+              api.logger.warn?.(
+                `zpokenclaw: error repeat (${persistentCount}x across turns) — escalated to user`
+              );
+            }
           }
-        } else if (rep.repeated) {
-          api.logger.warn?.(
-            `zpokenclaw: error repeat detected (${rep.count}x) — approaching loop threshold`
-          );
+
+          writeState(workspaceDir, state);
+        }
+      } else {
+        // Successful exec — clear persistent error counter
+        const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
+        const state = readState(workspaceDir);
+        if (state?.active && state.consecutiveExecErrors > 0) {
+          clearExecErrors(state);
+          writeState(workspaceDir, state);
         }
       }
     }
@@ -84,7 +112,7 @@ export function registerAfterToolCallHook(api: OpenClawPluginApi) {
       const result = event.result as Record<string, unknown> | undefined;
       const childSessionKey = result?.childSessionKey as string | undefined;
       if (pendingStepId && childSessionKey) {
-        const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+        const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
         const state = readState(workspaceDir);
         if (state?.pipelineId) {
           recordStepChildSession(workspaceDir, state.pipelineId, pendingStepId, childSessionKey);

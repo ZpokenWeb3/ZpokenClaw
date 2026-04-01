@@ -64,7 +64,7 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       const content = event.content ?? "";
       if (!content.trim()) return;
 
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (ctx as any).sessionKey;
 
       // Skip all gates for non-owner sessions
@@ -156,6 +156,40 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
           }
         }
         recordOutboundMessage(outContent);
+      }
+
+      // ================================================================
+      // Gate 2a: Stale-delivery guard — block delivery after session gap
+      // without a recent eval PASS. Prevents the false-completion pattern:
+      // task active → abort/gap → resume → deliver partial results.
+      // ================================================================
+      if (state?.active && state.interruptedAt && isSubstantiveReply(outContent)) {
+        const lastEvalPassedRecently = state.lastEvalAt
+          && !state.lastEvalFailed
+          && (Date.now() - new Date(state.lastEvalAt).getTime()) < 5 * 60 * 1000;
+
+        if (!lastEvalPassedRecently) {
+          const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
+
+          switch (mode) {
+            case "strict":
+              api.logger.warn?.(
+                `zpokenclaw: Gate 2a BLOCKED — stale delivery after interruption (${unmetCount} unmet, interrupted at ${state.interruptedAt})`
+              );
+              if (outContent !== content) {
+                return { content: `🛑 [eval-loop] Task was interrupted — must verify and call task_eval before delivering.` + `\n\n---\n` + outContent.slice(content.length) };
+              }
+              return { content: `🛑 [eval-loop] Task was interrupted at ${state.interruptedAt}. Cannot deliver without verifying completeness — call task_eval first.` };
+            case "soft":
+              api.logger.warn?.(
+                `zpokenclaw: Gate 2a WARNING — stale delivery after interruption`
+              );
+              return { content: outContent + `\n\n🛑 [eval-loop] WARNING: This task was interrupted. Results may be incomplete. Call task_eval to verify.` };
+            case "audit":
+              api.logger.info?.(`zpokenclaw: Gate 2a audit — stale delivery after interruption`);
+              break;
+          }
+        }
       }
 
       // ================================================================

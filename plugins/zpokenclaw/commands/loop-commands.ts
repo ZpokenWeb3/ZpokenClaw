@@ -9,8 +9,18 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { readState, writeState, clearState } from "../state.js";
 import { readPipelineState } from "../pipeline/pipeline-state.js";
 
+/** Resolve workspace from command context config, with fallbacks. */
+function resolveWorkspace(ctx: any, api: OpenClawPluginApi): string {
+  // Try to get workspace from agent config (same as gateway does)
+  const cfg = ctx?.config;
+  if (cfg?.agents?.defaults?.workspace) {
+    const ws = cfg.agents.defaults.workspace.trim();
+    if (ws) return ws.startsWith("~") ? ws.replace("~", process.env.HOME ?? "/home/ubuntu") : ws;
+  }
+  return api.resolvePath?.(".") ?? process.cwd();
+}
+
 export function registerLoopCommands(api: OpenClawPluginApi) {
-  const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
 
   // =========================================================================
   // /loop — show current eval loop status
@@ -21,6 +31,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
     acceptsArgs: false,
     requireAuth: true,
     handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
       const state = readState(workspaceDir);
 
       if (!state?.active) {
@@ -101,6 +112,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
     acceptsArgs: false,
     requireAuth: true,
     handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
       const state = readState(workspaceDir);
 
       if (!state?.active) {
@@ -125,6 +137,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
     acceptsArgs: false,
     requireAuth: true,
     handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
       const state = readState(workspaceDir);
 
       if (!state?.active) {
@@ -154,6 +167,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
     acceptsArgs: false,
     requireAuth: true,
     handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
       const state = readState(workspaceDir);
 
       if (!state?.active) {
@@ -179,6 +193,7 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
     acceptsArgs: false,
     requireAuth: true,
     handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
       const state = readState(workspaceDir);
 
       if (!state?.pipelineId) {

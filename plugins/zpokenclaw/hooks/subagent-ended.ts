@@ -12,7 +12,7 @@ import { onStepSubagentEnded } from "../pipeline/pipeline-executor.js";
 export function registerSubagentEndedHook(api: OpenClawPluginApi) {
   api.on("subagent_ended", (event, ctx) => {
     try {
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const state = readState(workspaceDir);
 
       if (!state?.active) return;

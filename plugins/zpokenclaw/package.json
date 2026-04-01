@@ -1,6 +1,6 @@
 {
   "name": "zpokenclaw",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Evaluator-optimizer loop plugin for OpenClaw — three-layer quality gates (structural checks, pattern matching, LLM-as-Judge) that enforce agent output quality at every phase boundary.",
   "author": "Zpoken",
   "license": "MIT",

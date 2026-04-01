@@ -143,6 +143,7 @@ export function createTask(
       judgeCircuit: { consecutiveFailures: 0, circuitOpen: false },
       pendingEscalations: [],
       lastActivityAt: now,
+      consecutiveExecErrors: 0,
     };
 
     registry.tasks[taskId] = { taskId, state, createdAt: now };

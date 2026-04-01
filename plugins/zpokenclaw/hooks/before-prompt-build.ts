@@ -13,7 +13,9 @@
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { readState, writeState, isOwnerSession, addEscalation } from "../state.js";
+import { writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { readState, writeState, isOwnerSession, addEscalation, markInterrupted, clearInterruption, markTurnEnded } from "../state.js";
 import { resetTurnState, markAutoSearchDone, markSideConversation } from "../turn-state.js";
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
@@ -33,13 +35,37 @@ const SUBAGENT_MARKERS = [
 /** Quick check: does this prompt look like it needs an eval loop? */
 function looksNonTrivial(prompt: string): boolean {
   if (prompt.length < 30) return false;
-  // Very conservative — only flag obvious task patterns
   const taskSignals = [
     /\b(research|deploy|create|build|implement|setup|configure|fix|debug|analyze|compare|migrate|refactor|write|develop|design|test|monitor)\b/i,
     /\b(step[s]?\s*\d|multi.?step|end.?to.?end|e2e|autonomous|full|complete)\b/i,
     /\b(script|service|api|server|database|pipeline|workflow|cron)\b/i,
   ];
   return taskSignals.some(p => p.test(prompt));
+}
+
+/** Detect tasks that need pipeline/checkpoint strategy instead of brute-force exec. */
+function needsExecutionStrategy(prompt: string): boolean {
+  if (prompt.length < 40) return false;
+  const heavySignals = [
+    // Data collection across multiple sources
+    /\b(all|every|each|across)\b.{0,40}\b(repos?|orgs?|accounts?|projects?|teams?|engineers?|users?|members?)\b/i,
+    // Multi-entity analysis
+    /\b(analyze|scan|audit|check|monitor|track|collect|aggregate|compare|report)\b.{0,60}\b(\d+|multiple|several|all|every)\b/i,
+    // API-heavy tasks
+    /\b(api|endpoint|rate.?limit|paginate|fetch|scrape|crawl)\b.{0,40}\b(all|every|each|multiple)\b/i,
+    // Explicit long-running indicators
+    /\b(12.?months?|year|quarterly|monthly|historical|over.?time|trending)\b/i,
+    // Multi-step data pipeline patterns
+    /\b(for each|for every|per.?engineer|per.?user|per.?repo|per.?org)\b/i,
+  ];
+  return heavySignals.some(p => p.test(prompt));
+}
+
+/** Detect heartbeat/systemEvent prompts */
+function isHeartbeatPrompt(prompt: string): boolean {
+  return /heartbeat|HEARTBEAT/i.test(prompt) ||
+    /^\s*Read HEARTBEAT/i.test(prompt) ||
+    prompt.trim().length < 20;
 }
 
 /** Check if the user's new prompt is about the active task or something unrelated */
@@ -86,6 +112,83 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         // Not the owner session — don't inject task context, don't gate
         if (parts.length === 0) return;
         return { prependContext: parts.join("\n\n") };
+      }
+
+      // ================================================================
+      // 3a. SESSION GAP DETECTION — prevents false completion after abort
+      // If the task was active and there's a long gap since last activity,
+      // the session was likely aborted/timed out. Mark as interrupted and
+      // inject strong anti-hallucination context.
+      // ================================================================
+      if (state?.active) {
+        const lastRef = state.lastTurnEndedAt ?? state.lastActivityAt;
+        const gapMs = Date.now() - new Date(lastRef).getTime();
+        const gapMin = gapMs / 60000;
+
+        // Gap > 5 min = session was interrupted (abort, timeout, crash)
+        if (gapMin > 5 && !state.interruptedAt) {
+          markInterrupted(state, `Session gap of ${Math.round(gapMin)} min detected (last activity: ${lastRef})`);
+
+          const alreadyEscalated = state.pendingEscalations?.some(
+            e => e.type === "task_interrupted" && !e.delivered
+          );
+          if (!alreadyEscalated) {
+            addEscalation(state, "task_interrupted",
+              `Task "${state.originalRequest}" was interrupted — ${Math.round(gapMin)} min gap. Agent must verify before continuing.`);
+          }
+          writeState(workspaceDir, state);
+
+          // Write to HEARTBEAT.md so the autonomous-cycle picks it up
+          try {
+            const heartbeatPath = join(workspaceDir, "HEARTBEAT.md");
+            const heartbeatContent = [
+              `TASK_INTERRUPTED`,
+              `Task: ${state.originalRequest}`,
+              `Phase: ${state.phase}`,
+              `Interrupted: ${state.interruptedAt}`,
+              `Unmet: ${state.criteria.filter(c => c.status !== "pass").map(c => c.text).join("; ")}`,
+              `Action: Notify user and ask whether to resume, retry, or abandon.`,
+            ].join("\n");
+            writeFileSync(heartbeatPath, heartbeatContent, "utf-8");
+          } catch {
+            // Non-critical — heartbeat override in section 8b handles this too
+          }
+
+          api.logger.warn?.(
+            `zpokenclaw: SESSION GAP DETECTED (${Math.round(gapMin)} min) — task marked interrupted`
+          );
+        }
+
+        // Inject recovery context if task was interrupted
+        if (state.interruptedAt) {
+          const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
+          const lastEvalInfo = state.lastEvalAt
+            ? `Last eval: ${state.lastEvalAt} (phase ${state.lastEvalPhase ?? "?"})`
+            : "No eval was completed";
+          const lastEvalPassed = state.lastEvalFailed === false;
+
+          parts.push([
+            `[SESSION RECOVERED — TASK WAS INTERRUPTED]`,
+            `⚠️ Your previous session was interrupted at ${state.interruptedAt}.`,
+            `Reason: ${state.interruptedReason ?? "unknown (abort/timeout/crash)"}`,
+            ``,
+            `Task: "${state.originalRequest}"`,
+            `Phase: ${state.phase} | ${lastEvalInfo}`,
+            `Criteria: ${unmetCount} of ${state.criteria.length} still unmet`,
+            ``,
+            `🛑 CRITICAL RULES FOR RECOVERY:`,
+            `1. Do NOT assume work is complete. Your previous run was KILLED mid-execution.`,
+            `2. Do NOT deliver results without FIRST verifying all data is actually collected.`,
+            `3. You MUST call task_eval to validate before delivering anything.`,
+            `4. If you cannot verify completeness, TELL THE USER what was interrupted and what's missing.`,
+            `5. Do NOT call task_clear unless the user explicitly says to abandon the task.`,
+            ...(lastEvalPassed ? [] : [
+              ``,
+              `Your last eval FAILED. Unmet criteria:`,
+              ...(state.lastEvalFailureReasons?.map(r => `  ❌ ${r}`) ?? []),
+            ]),
+          ].join("\n"));
+        }
       }
 
       // ================================================================
@@ -316,19 +419,102 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       }
 
       // ================================================================
-      // 8. "CALL TASK_EVAL" INSTRUCTION (no active state + non-trivial)
+      // 8. "CALL TASK_EVAL" INSTRUCTION + EXECUTION STRATEGY INJECTION
       // ================================================================
       if (!state?.active && looksNonTrivial(prompt)) {
-        parts.push([
-          `[zpokenclaw REMINDER]`,
-          `This message looks like a non-trivial task. Before responding:`,
-          `1. Define measurable success criteria for the output`,
-          `2. Call task_eval(phase=1) with the original request and criteria`,
-          `3. Execute the task following The Loop protocol`,
-          `4. Call task_eval to validate output before delivering`,
-          ``,
-          `If this is actually a simple question, respond directly — no eval needed.`,
-        ].join("\n"));
+        const heavy = needsExecutionStrategy(prompt);
+
+        if (heavy) {
+          // ── Complex data task: inject pipeline + checkpoint strategy ──
+          parts.push([
+            `[zpokenclaw — COMPLEX TASK DETECTED]`,
+            `This task involves data collection across multiple entities/sources.`,
+            `DO NOT execute this as sequential raw exec commands in a single turn.`,
+            ``,
+            `MANDATORY EXECUTION STRATEGY:`,
+            ``,
+            `0. CONFIRM PLAN WITH USER FIRST. Share your assumptions, scope, and approach.`,
+            `   Ask: "Here's my plan and assumptions — confirm before I start?"`,
+            `   Do NOT start execution until the user confirms.`,
+            ``,
+            `1. PLAN: Call task_eval(phase=1) with criteria. Break work into independent units.`,
+            ``,
+            `2. USE PIPELINE OR CHECKPOINTS — pick one:`,
+            `   a) pipeline_define: Create a DAG with one step per data source/entity.`,
+            `      Each step runs as a sub-agent, writes results to .pipeline/{id}/{step}.output.json.`,
+            `      A final "synthesize" step depends on all data steps.`,
+            `   b) Manual checkpoints: After EACH significant exec result, IMMEDIATELY write`,
+            `      the collected data to a workspace file (e.g., workspace/task-data/{entity}.json).`,
+            `      This way, if the session is interrupted, data survives on disk.`,
+            ``,
+            `3. NEVER hold all collected data only in the conversation context.`,
+            `   If your session is aborted, everything in context is LOST.`,
+            `   Write intermediate results to files as you go.`,
+            ``,
+            `4. For API-heavy work (GitHub, web scraping, etc.):`,
+            `   - Spawn sub-agents for parallel data collection when possible`,
+            `   - Respect rate limits — add delays between API calls`,
+            `   - Write partial results after each batch, not at the end`,
+            ``,
+            `5. Call task_eval at each phase boundary. Deliver only after PASS.`,
+          ].join("\n"));
+        } else {
+          // ── Standard non-trivial task ──
+          parts.push([
+            `[zpokenclaw REMINDER]`,
+            `This message looks like a non-trivial task. Before responding:`,
+            `1. Define measurable success criteria for the output`,
+            `2. Call task_eval(phase=1) with the original request and criteria`,
+            `3. Execute the task following The Loop protocol`,
+            `4. Call task_eval to validate output before delivering`,
+            ``,
+            `If this is actually a simple question, respond directly — no eval needed.`,
+          ].join("\n"));
+        }
+      }
+
+      // ================================================================
+      // 8a. ACTIVE TASK + EXECUTION PHASE: checkpoint reminder
+      // ================================================================
+      if (state?.active && (state.phase === 3 || state.phase === 2)) {
+        const heavy = needsExecutionStrategy(state.originalRequest);
+        if (heavy) {
+          parts.push([
+            `[CHECKPOINT REMINDER]`,
+            `You are executing a data-heavy task. After EACH significant data collection step:`,
+            `  → Write results to a file (exec: "cat > workspace/task-data/ENTITY.json << 'EOF'...")`,
+            `  → This protects against session interruption — data on disk survives, context doesn't.`,
+          ].join("\n"));
+        }
+      }
+
+      // ================================================================
+      // 8b. HEARTBEAT OVERRIDE — make heartbeat task-aware
+      // When the autonomous-cycle fires and there's an interrupted/stale task,
+      // override the "stay silent" instruction with a report directive.
+      // ================================================================
+      if (state?.active && isHeartbeatPrompt(prompt)) {
+        const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
+        const isInterrupted = !!state.interruptedAt;
+        const evalRef = state.lastEvalAt ?? state.createdAt;
+        const sinceEvalMin = evalRef ? (Date.now() - new Date(evalRef).getTime()) / 60000 : 0;
+        const isStale = sinceEvalMin > 30;
+
+        if (isInterrupted || isStale) {
+          parts.push([
+            `[HEARTBEAT OVERRIDE — TASK NEEDS ATTENTION]`,
+            `Do NOT reply with HEARTBEAT_OK. There is an active task that needs attention:`,
+            ``,
+            `Task: "${state.originalRequest}"`,
+            `Phase: ${state.phase} | ${unmetCount} criteria unmet`,
+            isInterrupted ? `⚠️ INTERRUPTED at ${state.interruptedAt}: ${state.interruptedReason}` : "",
+            isStale ? `⚠️ STALE: no task_eval for ${Math.round(sinceEvalMin)} min` : "",
+            ``,
+            `You MUST notify the user about this interrupted/stale task.`,
+            `Tell them: what the task was, where it stopped, and what's still missing.`,
+            `Ask if they want to resume, retry, or abandon it.`,
+          ].filter(Boolean).join("\n"));
+        }
       }
 
       // ================================================================
@@ -354,6 +540,14 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         }
       } catch {
         // Service monitor may not be initialized yet — ignore
+      }
+
+      // ================================================================
+      // 10. MARK TURN START — persist timestamp for session gap detection
+      // ================================================================
+      if (state?.active) {
+        markTurnEnded(state);  // "ended" = end of prompt build = start of new turn
+        writeState(workspaceDir, state);
       }
 
       if (parts.length === 0) return;

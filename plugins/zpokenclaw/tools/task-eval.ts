@@ -8,6 +8,8 @@
  */
 
 import { Type } from "@sinclair/typebox";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { evaluate } from "../eval-engine.js";
 import { runPhaseCheck } from "../phase-checks.js";
@@ -74,7 +76,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
     }),
 
     async execute(_toolCallId, params, toolCtx) {
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (toolCtx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (toolCtx as any)?.sessionKey ?? "";
 
       let state = readState(workspaceDir);
@@ -275,6 +277,10 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       // Phase 6 + pass → clear state entirely
       if (params.phase === 6 && overallPass) {
         clearState(workspaceDir);
+        // Restore HEARTBEAT.md to normal
+        try {
+          writeFileSync(join(workspaceDir, "HEARTBEAT.md"), "HEARTBEAT_OK\n", "utf-8");
+        } catch { /* non-critical */ }
       }
 
       // Pipeline completion unlink (Phase E)
@@ -341,18 +347,23 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
   });
 
   // =========================================================================
-  // task_clear — manual state cleanup
+  // task_clear — manual state cleanup (with completion guards)
   // =========================================================================
   api.registerTool({
     name: "task_clear",
     label: "Clear Task State",
-    description: "Clear the active task evaluation state. Use when a task is complete, abandoned, or the eval loop is not needed.",
+    description: `Clear the active task evaluation state. Use when a task is complete, abandoned, or the eval loop is not needed.
+
+WARNING: If criteria are still unmet, you MUST pass acknowledge_incomplete=true and explain what's missing in the reason. Otherwise the clear will be rejected.`,
     parameters: Type.Object({
       reason: Type.Optional(Type.String({ description: "Why the task state is being cleared" })),
+      acknowledge_incomplete: Type.Optional(Type.Boolean({
+        description: "Set to true to acknowledge clearing a task with unmet criteria",
+      })),
     }),
 
     async execute(_toolCallId, params) {
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (toolCtx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const state = readState(workspaceDir);
 
       if (!state) {
@@ -362,14 +373,62 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
         };
       }
 
+      // ── Guard: reject clearing interrupted tasks without acknowledgment ──
+      const unmetCriteria = state.criteria.filter(c => c.status !== "pass");
+      const wasInterrupted = !!state.interruptedAt;
+      const hasUnmet = unmetCriteria.length > 0;
+
+      if (hasUnmet && !params.acknowledge_incomplete) {
+        const unmetList = unmetCriteria.map(c => `  ❌ [${c.id}] ${c.text}`).join("\n");
+        const interruptNote = wasInterrupted
+          ? `\n\n⚠️ This task was INTERRUPTED at ${state.interruptedAt}. Data may be incomplete.`
+          : "";
+
+        return {
+          content: [{
+            type: "text" as const,
+            text: [
+              `🛑 CANNOT CLEAR — ${unmetCriteria.length} criteria still unmet:`,
+              unmetList,
+              interruptNote,
+              ``,
+              `To clear anyway, call task_clear with acknowledge_incomplete=true and explain what's missing in reason.`,
+              `To finish the task properly, address the unmet criteria and call task_eval.`,
+            ].join("\n"),
+          }],
+          details: { cleared: false, unmetCount: unmetCriteria.length, interrupted: wasInterrupted },
+        };
+      }
+
+      // ── Guard: warn if clearing without recent eval PASS ──
+      const lastEvalAge = state.lastEvalAt
+        ? (Date.now() - new Date(state.lastEvalAt).getTime()) / 60000
+        : Infinity;
+      const noRecentPass = lastEvalAge > 10 || state.lastEvalFailed !== false;
+
       clearState(workspaceDir);
+      // Restore HEARTBEAT.md to normal
+      try {
+        writeFileSync(join(workspaceDir, "HEARTBEAT.md"), "HEARTBEAT_OK\n", "utf-8");
+      } catch { /* non-critical */ }
+
+      const warnings: string[] = [];
+      if (hasUnmet) {
+        warnings.push(`⚠️ Cleared with ${unmetCriteria.length} unmet criteria (acknowledged).`);
+      }
+      if (wasInterrupted) {
+        warnings.push(`⚠️ Task was interrupted at ${state.interruptedAt}.`);
+      }
+      if (noRecentPass && state.lastEvalAt) {
+        warnings.push(`⚠️ No recent eval PASS (last eval: ${Math.round(lastEvalAge)} min ago, passed: ${state.lastEvalFailed === false}).`);
+      }
 
       return {
         content: [{
           type: "text" as const,
-          text: `Task state cleared. Original request: "${state.originalRequest}". Reason: ${params.reason ?? "not specified"}`,
+          text: `Task state cleared. Original request: "${state.originalRequest}". Reason: ${params.reason ?? "not specified"}${warnings.length > 0 ? "\n\n" + warnings.join("\n") : ""}`,
         }],
-        details: { cleared: true, originalRequest: state.originalRequest },
+        details: { cleared: true, originalRequest: state.originalRequest, warnings },
       };
     },
   });

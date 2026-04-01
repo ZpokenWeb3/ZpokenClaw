@@ -37,7 +37,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
 
         // Only inject if mode is not explicitly set by the agent
         if (!params.mode) {
-          const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+          const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
           const state = readState(workspaceDir);
 
           if (state?.active) {
@@ -99,7 +99,7 @@ export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
       // =================================================================
       // 4. CRITERIA INJECTION — append output requirements to task prompt
       // =================================================================
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (ctx as any).sessionKey;
 
       // Only inject criteria if this spawn is from the owner session

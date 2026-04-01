@@ -55,7 +55,7 @@ const ConditionSchema = Type.Optional(Type.Object({
     Type.Literal("gt"), Type.Literal("lt"), Type.Literal("gte"), Type.Literal("lte"),
     Type.Literal("length_gt"), Type.Literal("length_lt"), Type.Literal("contains"),
   ], { description: "Comparison operator" }),
-  value: Type.Unknown({ description: "Comparison value" }),
+  value: Type.Union([Type.String(), Type.Number(), Type.Boolean()], { description: "Comparison value" }),
 }));
 
 const StepSchema = Type.Object({
@@ -545,7 +545,7 @@ First call pipeline_templates to see available templates and their parameters.`,
 
       // Now delegate to the pipeline_define logic
       // We'll build the pipeline state directly here
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (ctx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (ctx as any).sessionKey;
       const state = readState(workspaceDir);
 

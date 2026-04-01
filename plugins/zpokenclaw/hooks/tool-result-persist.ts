@@ -18,7 +18,7 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
     try {
       const toolName = event.toolName ?? (ctx as any).toolName ?? "";
       const sessionKey = (ctx as any).sessionKey;
-      const workspaceDir = api.resolvePath?.(".") ?? process.cwd();
+      const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
 
       // Only annotate for owner session
       if (!isOwnerSession(workspaceDir, sessionKey)) return;
@@ -63,20 +63,35 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
 
       if (!resultText || resultText.length < 50) return;
 
+      const appendices: string[] = [];
+
+      // ── Checkpoint reminder for large exec results during data phases ──
+      if (toolName === "exec" && resultText.length > 1000 && (state.phase === 2 || state.phase === 3)) {
+        appendices.push(
+          `\n\n📌 CHECKPOINT: This exec produced ${resultText.length} chars of data. ` +
+          `SAVE this to a file NOW (e.g., exec: cat > workspace/task-data/STEP.json << 'CHECKPOINT'...) ` +
+          `before proceeding. If your session is interrupted, unsaved context data is LOST.`
+        );
+      }
+
       // Evaluate against active criteria
       const result = evaluate(resultText, state.criteria);
-      if (result.verdict === "PASS") return;
+      if (result.verdict !== "PASS") {
+        appendices.push(
+          `\n\n⚠️ EVAL NOTE: Tool output evaluated against task criteria — ${result.failures.length} unmet: ${result.failures.join("; ")}. Verify before using this output as your final answer.`
+        );
+      }
 
-      // Append warning
-      const warning = `\n\n⚠️ EVAL NOTE: Tool output evaluated against task criteria — ${result.failures.length} unmet: ${result.failures.join("; ")}. Verify before using this output as your final answer.`;
+      if (appendices.length === 0) return;
 
+      const suffix = appendices.join("");
       if (typeof content === "string") {
-        return { message: { ...message, content: content + warning } as any };
+        return { message: { ...message, content: content + suffix } as any };
       } else if (Array.isArray(content)) {
         return {
           message: {
             ...message,
-            content: [...content, { type: "text", text: warning }],
+            content: [...content, { type: "text", text: suffix }],
           } as any,
         };
       }
