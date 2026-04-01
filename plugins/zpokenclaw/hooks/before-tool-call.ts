@@ -26,9 +26,82 @@ import { getAgentType, buildTypeInstructions } from "../agent-types.js";
 /** Phases where deep search is appropriate */
 const DEEP_SEARCH_PHASES = new Set([2]); // Phase 2 = RESEARCH
 
+/** Patterns that suggest the agent is brute-forcing API calls sequentially
+ *  when it should use pipeline/sub-agents/checkpointing. */
+const SEQUENTIAL_API_PATTERNS = [
+  // GitHub API calls in a loop
+  /\bfor\b.*\b(gh\s+api|curl.*api\.github)\b/i,
+  /\bwhile\b.*\b(gh\s+api|curl.*api)\b/i,
+  // Explicit loop over entities
+  /\bfor\s+\w+\s+in\b.*\b(gh|curl|wget|fetch)\b/i,
+];
+
+/** Detect if an exec command is a sequential API loop that should be pipelined. */
+function isSequentialApiLoop(command: string): boolean {
+  return SEQUENTIAL_API_PATTERNS.some(p => p.test(command));
+}
+
+/** Count how many exec calls have been made this turn without checkpointing. */
+let _execCallsWithoutCheckpoint = 0;
+const CHECKPOINT_REMINDER_THRESHOLD = 3;
+
+export function resetExecCheckpointCounter(): void {
+  _execCallsWithoutCheckpoint = 0;
+}
+
 export function registerBeforeToolCallHook(api: OpenClawPluginApi) {
   api.on("before_tool_call", (event, ctx) => {
     try {
+      // ═══════════════════════════════════════════════════════════
+      // TOOL DENY: Block wasteful exec patterns for data-heavy tasks
+      // ═══════════════════════════════════════════════════════════
+      if (event.toolName === "exec" || event.toolName === "sandbox_exec") {
+        const workspaceDir = (ctx as any).workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
+        const state = readState(workspaceDir);
+        const cmd = String((event.params as Record<string, unknown>)?.command ?? "");
+
+        if (state?.active && cmd) {
+          // Block sequential API loops — should use pipeline/sub-agents
+          if (isSequentialApiLoop(cmd) && cmd.length > 200) {
+            api.logger.warn?.(
+              `zpokenclaw: TOOL BLOCKED — sequential API loop detected, should use pipeline/sub-agents`
+            );
+            return {
+              block: true,
+              blockReason: [
+                `[zpokenclaw] BLOCKED: This command runs API calls in a sequential loop.`,
+                `For data-heavy tasks, you MUST use one of:`,
+                `  1. pipeline_define — create parallel steps, one per entity/source`,
+                `  2. sessions_spawn — delegate each entity to a sub-agent`,
+                `  3. At minimum, write a script that saves results to files incrementally`,
+                ``,
+                `Sequential API loops in a single exec are fragile:`,
+                `  - If the session is interrupted, ALL data is lost`,
+                `  - Rate limits cause the entire batch to fail`,
+                `  - No checkpointing means no recovery`,
+                ``,
+                `Rewrite your approach to checkpoint results per entity.`,
+              ].join("\n"),
+            };
+          }
+
+          // Track exec calls without checkpoint writes
+          const isCheckpointWrite = />\s*[\w/.-]+\.json|tee\s|cat\s*>|write.*file/i.test(cmd);
+          if (isCheckpointWrite) {
+            _execCallsWithoutCheckpoint = 0;
+          } else {
+            _execCallsWithoutCheckpoint++;
+          }
+
+          // After N exec calls without checkpointing, warn (not block)
+          if (_execCallsWithoutCheckpoint >= CHECKPOINT_REMINDER_THRESHOLD && state.phase >= 2) {
+            api.logger.info?.(
+              `zpokenclaw: ${_execCallsWithoutCheckpoint} exec calls without checkpoint — reminder will be injected`
+            );
+          }
+        }
+      }
+
       // ═══════════════════════════════════════════════════════════
       // WEB_SEARCH: Phase-aware mode injection
       // ═══════════════════════════════════════════════════════════

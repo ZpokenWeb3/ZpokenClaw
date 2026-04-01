@@ -26,6 +26,8 @@ import { registerLlmInputHook } from "./hooks/llm-input.js";
 import { registerAfterToolCallHook } from "./hooks/after-tool-call.js";
 import { registerToolResultPersistHook } from "./hooks/tool-result-persist.js";
 import { registerSubagentEndedHook } from "./hooks/subagent-ended.js";
+import { registerSessionLifecycleHooks } from "./hooks/session-lifecycle.js";
+import { registerCompactionCheckpointHook } from "./hooks/compaction-checkpoint.js";
 import { registerLoopCommands } from "./commands/loop-commands.js";
 import { registerHealthMonitor } from "./services/health-monitor.js";
 import type { JudgeConfig, JudgeApiFormat } from "./llm-judge.js";
@@ -144,6 +146,14 @@ export default function register(api: OpenClawPluginApi) {
   // Sub-agent completion tracking
   registerSubagentEndedHook(api);
   api.logger.info?.("zpokenclaw v2: subagent_ended hook registered");
+
+  // Session lifecycle (session_start + session_end)
+  registerSessionLifecycleHooks(api);
+  api.logger.info?.("zpokenclaw v2: session lifecycle hooks registered");
+
+  // Compaction checkpoint (before_compaction + after_compaction)
+  registerCompactionCheckpointHook(api);
+  api.logger.info?.("zpokenclaw v2: compaction checkpoint hooks registered");
 
   // ── Commands ────────────────────────────────────────────────────
   registerLoopCommands(api);

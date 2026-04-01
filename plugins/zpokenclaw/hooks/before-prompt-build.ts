@@ -17,6 +17,7 @@ import { writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { readState, writeState, isOwnerSession, addEscalation, markInterrupted, clearInterruption, markTurnEnded } from "../state.js";
 import { resetTurnState, markAutoSearchDone, markSideConversation } from "../turn-state.js";
+import { resetExecCheckpointCounter } from "./before-tool-call.js";
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
 import { buildPipelineContext } from "../pipeline/pipeline-executor.js";
@@ -85,6 +86,7 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
     try {
       // 1. Reset per-turn tracking
       resetTurnState();
+      resetExecCheckpointCounter();
 
       const workspaceDir = ctx.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = ctx.sessionKey;
