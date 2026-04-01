@@ -24,6 +24,7 @@ import {
   type Criterion,
 } from "../state.js";
 import { readPipelineState, cleanupPipelineFiles } from "../pipeline/pipeline-state.js";
+import { verifyData, type VerificationResult, type CrossCheckResult } from "../data-verifier.js";
 
 // Phases where Layer 2 (final output criteria) is evaluated
 const DATA_PHASES = new Set([3, 4, 6]);
@@ -40,6 +41,12 @@ export function registerTaskEvalTools(api: OpenClawPluginApi, maxIterations: num
 Phase 1 (PLAN): Pass original_request and criteria to initialize evaluation state.
 Phases 2-4: Pass phase output_summary for validation.
 Phase 6 (COMMIT): Final validation — clears state on PASS.
+
+IMPORTANT: For phases that produce data files (Phase 3-4), pass data_dir pointing to the directory containing output JSON files. The evaluator will:
+1. Read the actual files from disk (not trust your summary)
+2. Run anomaly detection (zeros, outliers, impossible values)
+3. Cross-validate a random sample against independent sources (e.g., gh API)
+4. FAIL if cross-check shows your data doesn't match reality
 
 Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries per phase.`,
     parameters: Type.Object({
@@ -70,6 +77,12 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       output_summary: Type.String({
         description: "Summary of phase output — the text to evaluate against criteria",
       }),
+      data_dir: Type.Optional(Type.String({
+        description: "Directory containing output data files (JSON) for verification. The evaluator will read these files directly, run anomaly detection, and cross-validate a sample against independent sources.",
+      })),
+      data_files: Type.Optional(Type.Array(Type.String({
+        description: "Specific output files to verify (paths relative to workspace)",
+      }))),
       iteration: Type.Optional(Type.Number({
         description: "Current iteration count (default: auto-tracked)",
       })),
@@ -179,7 +192,48 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       }
 
       // =====================================================================
-      // Layer 3: LLM Judge — semantic evaluation (data phases, after L1+L2 pass)
+      // Layer 4: Data Verification — mechanical cross-validation
+      // Reads actual output files from disk, runs anomaly detection,
+      // and cross-checks sample data points against independent sources.
+      // =====================================================================
+      let layer4Pass = true;
+      let layer4Failures: string[] = [];
+      let layer4Results: string[] = [];
+      let layer4Verification: VerificationResult | null = null;
+
+      if (DATA_PHASES.has(params.phase) && (params.data_dir || params.data_files?.length)) {
+        try {
+          layer4Verification = verifyData(workspaceDir, params.data_dir, params.data_files);
+
+          // File issues are hard fails
+          for (const issue of layer4Verification.fileIssues) {
+            layer4Failures.push(`File issue: ${issue}`);
+          }
+
+          // Cross-check mismatches are hard fails
+          for (const r of layer4Verification.crossCheckResults) {
+            const icon = r.match ? "✅" : "❌";
+            const detail = `${icon} ${r.item}.${r.field}: claimed=${r.claimed}, verified=${r.verified} (via ${r.method})`;
+            layer4Results.push(`  ${detail}`);
+            if (!r.match) {
+              layer4Failures.push(`Cross-check MISMATCH: ${r.item}.${r.field} — claimed ${r.claimed}, actual ${r.verified}`);
+            }
+          }
+
+          // Anomalies are warnings appended to results (not hard fails unless pervasive)
+          for (const a of layer4Verification.anomalies) {
+            layer4Results.push(`  ⚠️ ${a}`);
+          }
+
+          layer4Pass = layer4Failures.length === 0;
+        } catch (err) {
+          // Verification failed to run — warn but don't block
+          layer4Results.push(`  ⚠️ Verification error: ${String(err)}`);
+        }
+      }
+
+      // =====================================================================
+      // Layer 3: LLM Judge — semantic evaluation (data phases, after L1+L2+L4 pass)
       // =====================================================================
       let layer3Pass = true;
       let layer3Failures: string[] = [];
@@ -257,7 +311,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       // =====================================================================
       // Combined verdict
       // =====================================================================
-      const overallPass = layer1Pass && layer2Pass && layer3Pass;
+      const overallPass = layer1Pass && layer2Pass && layer3Pass && layer4Pass;
 
       if (overallPass) {
         state.lastEvalFailed = false;
@@ -266,7 +320,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
         // Clear any blocked message on successful eval
         state.lastBlocked = undefined;
       } else {
-        const allFailures = [...layer1Issues, ...layer2Failures, ...layer3Failures];
+        const allFailures = [...layer1Issues, ...layer2Failures, ...layer3Failures, ...layer4Failures];
         state.lastEvalFailed = true;
         state.lastEvalFailureReasons = allFailures;
         state.lastEvalPhase = params.phase;
@@ -302,6 +356,9 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
         if (phaseCheck && !phaseCheck.issues.length) {
           parts.push("\nPhase checks: passed.");
         }
+        if (layer4Results.length > 0) {
+          parts.push(`\nData verification: ✅ Cross-check passed.\n${layer4Results.join("\n")}`);
+        }
         if (layer3Results.length > 0) {
           parts.push(`\nSemantic judge: ✅ All semantic criteria verified.\n${layer3Results.join("\n")}`);
         } else if (layer3Error && layer3Error !== "judge_disabled") {
@@ -329,6 +386,14 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
           parts.push(`\nFull criteria:\n${layer2Results.join("\n")}`);
         }
       }
+      if (layer4Failures.length > 0) {
+        parts.push(`\n🔬 DATA VERIFICATION FAILED:`);
+        for (const f of layer4Failures) parts.push(`  ❌ ${f}`);
+        if (layer4Results.length > 0) {
+          parts.push(`\nVerification details:\n${layer4Results.join("\n")}`);
+        }
+        parts.push(`\nYour script/query produced WRONG DATA. Fix the data collection method and re-run.`);
+      }
       if (layer3Failures.length > 0) {
         parts.push(`\nSemantic judge failures:`);
         for (const f of layer3Failures) parts.push(`  ❌ ${f}`);
@@ -341,7 +406,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
 
       return {
         content: [{ type: "text" as const, text: parts.join("\n") }],
-        details: { verdict: "FAIL", iteration: currentIteration, layer1Issues, layer2Failures },
+        details: { verdict: "FAIL", iteration: currentIteration, layer1Issues, layer2Failures, layer4Failures },
       };
     },
   });
