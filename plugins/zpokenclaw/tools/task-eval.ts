@@ -21,6 +21,7 @@ import {
   createInitialState,
   addEscalation,
   touchActivity,
+  clearInterruption,
   type Criterion,
 } from "../state.js";
 import { readPipelineState, cleanupPipelineFiles } from "../pipeline/pipeline-state.js";
@@ -319,6 +320,13 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
         state.lastEvalPhase = params.phase;
         // Clear any blocked message on successful eval
         state.lastBlocked = undefined;
+        // v2.10: Clear interruption flag on PASS — the agent has verified
+        // state by calling task_eval, so the stale-delivery concern is resolved.
+        // Without this, interruptedAt was write-once (nothing ever cleared it),
+        // causing permanent recovery injections in before_prompt_build.
+        if (state.interruptedAt) {
+          clearInterruption(state);
+        }
       } else {
         const allFailures = [...layer1Issues, ...layer2Failures, ...layer3Failures, ...layer4Failures];
         state.lastEvalFailed = true;

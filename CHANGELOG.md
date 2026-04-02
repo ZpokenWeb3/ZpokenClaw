@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-04-02
+
+### Fixed
+
+- **Gate 2a deadlock** — Removed the stale-delivery guard (`message-sending.ts` Gate 2a) which permanently blocked all substantive messages after a session interruption. The `interruptedAt` flag was write-once — `clearInterruption()` existed in `state.ts` but was never called anywhere, meaning once a 5-minute session gap was detected, the agent could never communicate with the user again. The interruption recovery context in `before_prompt_build` (section 3a) provides sufficient guidance without hard-blocking delivery.
+
+- **Gate 3 replace-loop** — Changed Gate 3 (criteria enforcement) from strict/blocking to always-soft (warn only). In strict mode, Gate 3 ran `quickCheck()` — which evaluates final-deliverable criteria (e.g., "all 13 engineer names present") — against every intermediate message (progress updates, escalations, status reports). These can never match final criteria, so the agent's output was silently replaced with a retry directive, the original saved to `state.lastBlocked`, and recovery context injected on the next turn telling the agent to "fix the issues." This created an inescapable loop where the agent rewrote its approach endlessly without ever delivering results. Criteria enforcement at phase boundaries via `task_eval` (which runs the full 4-layer evaluation stack) is the correct enforcement point. Gate 3 now appends an informational warning instead of blocking.
+
+- **Interruption flag never cleared** — Added `clearInterruption(state)` call in `task_eval` on PASS verdict. When the agent calls `task_eval` and it passes, the agent has verified task state, resolving the stale-delivery concern. Without this fix, `interruptedAt` was permanent, causing `before_prompt_build` to inject `[SESSION RECOVERED]` recovery context on every turn indefinitely.
+
+- **Empty `ownerSessionKey`** — Guarded `createInitialState()` against empty session keys. Empty string is falsy in JavaScript, causing `isOwnerSession()` to return `true` for all sessions (treating every session as the task owner). Now falls back to a timestamp-based key.
+
+- **Gate 4 unreachable** — Moved pipeline self-step enforcement (formerly Gate 4) before Gate 3. Previously, Gate 3's `switch(mode)` always returned before Gate 4 could execute, making pipeline output enforcement dead code. Renumbered to Gate 3a.
+
+- **Noisy tool result annotations** — `tool_result_persist` now only evaluates tool output against task criteria during phase 4+ (VALIDATE and later). Previously, every `exec` result during RESEARCH/EXECUTE phases was annotated with "N criteria unmet" warnings, even though intermediate tool output (e.g., a `gh api` response) can never match final-deliverable criteria. This noise caused the agent to incorrectly conclude its approach was wrong.
+
+### Changed
+
+- **Gate enforcement philosophy** — Outbound message gates are now guidance-oriented (soft warnings) rather than enforcement-oriented (hard blocks). Quality enforcement happens at phase boundaries via `task_eval`, which runs the full 4-layer evaluation stack (structural checks → pattern/keyword matching → data verification → LLM-as-Judge). The `message_sending` hook provides real-time informational feedback without blocking agent-to-user communication.
+
 ## [2.7.0] - 2026-03-30
 
 ### Changed

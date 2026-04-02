@@ -74,12 +74,19 @@ export function registerToolResultPersistHook(api: OpenClawPluginApi) {
         );
       }
 
-      // Evaluate against active criteria
-      const result = evaluate(resultText, state.criteria);
-      if (result.verdict !== "PASS") {
-        appendices.push(
-          `\n\n⚠️ EVAL NOTE: Tool output evaluated against task criteria — ${result.failures.length} unmet: ${result.failures.join("; ")}. Verify before using this output as your final answer.`
-        );
+      // Evaluate against active criteria — only during validate+ phases (4+).
+      // v2.10: During earlier phases (PLAN/RESEARCH/EXECUTE), tool results
+      // can't possibly match final-deliverable criteria (e.g., a gh api
+      // response won't contain all 13 engineer names). Annotating every exec
+      // result with "6 criteria unmet" is misleading noise that causes the
+      // agent to think its approach is wrong and rewrite endlessly.
+      if (state.phase >= 4) {
+        const result = evaluate(resultText, state.criteria);
+        if (result.verdict !== "PASS") {
+          appendices.push(
+            `\n\n⚠️ EVAL NOTE: Tool output evaluated against task criteria — ${result.failures.length} unmet: ${result.failures.join("; ")}. Verify before using this output as your final answer.`
+          );
+        }
       }
 
       if (appendices.length === 0) return;

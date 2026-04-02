@@ -5,7 +5,7 @@
  * 1. task_eval + task_clear tools — phase-boundary evaluation gates
  * 2. before_prompt_build hook — context injection, side-conversation detection,
  *    blocked recovery, retry loop, service alerts
- * 3. message_sending hook — outbound gate (Gate 0-3), replace-not-cancel
+ * 3. message_sending hook — soft outbound gates (warn-only, no blocking)
  * 4. before_tool_call hook — model + criteria injection into sub-agent spawns
  * 5. llm_input hook — capture active model for sub-agent propagation
  * 6. after_tool_call hook — memory_search tracking, error loop detection

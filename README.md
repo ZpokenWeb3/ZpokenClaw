@@ -67,7 +67,8 @@ openclaw gateway restart
 │                                                            │
 │  2. zpokenclaw           Quality enforcement               │
 │     ├─ before_prompt_build: context + retry + alerts      │
-│     ├─ message_sending: 5-gate outbound enforcement       │
+│     ├─ message_sending: soft outbound gates (warn-only)   │
+│     ├─ task_eval: 4-layer validation at phase boundaries  │
 │     ├─ Tools: task_eval, pipeline_define, ...             │
 │     └─ Commands: /loop /stop /retry /skip /pipeline       │
 │                                                            │
@@ -97,7 +98,7 @@ openclaw gateway restart
 - **Path security** — File and git tools validate all paths against an allow-list. Blocked: credentials, SSH keys, env files, Docker socket, system configs. Symlink escape prevention.
 - **Command injection prevention** — All subprocess calls use `spawnSync` with argument arrays (not string interpolation). No shell parsing of user inputs.
 - **Resource limits** — Docker containers get memory, CPU, and PID limits. Service registry enforces a global budget with cgroup v2 slice.
-- **Quality gates** — The eval-loop prevents the agent from delivering unvalidated output. Three-layer evaluation: structural checks, pattern matching, LLM-as-Judge.
+- **Quality gates** — The eval-loop validates output at phase boundaries via `task_eval`. Four-layer evaluation: structural checks, pattern matching, data verification, LLM-as-Judge. Outbound message gates provide soft warnings without blocking agent-to-user communication.
 
 ## Requirements
 

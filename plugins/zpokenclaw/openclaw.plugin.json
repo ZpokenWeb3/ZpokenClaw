@@ -2,7 +2,7 @@
   "id": "zpokenclaw",
   "name": "ZpokenClaw — Evaluator-Optimizer Loop v2",
   "description": "Enforces evaluator-optimizer loops with session-scoped state, orchestrator pattern, side-conversation handling, replace-not-cancel gates, model propagation, loop commands, and health monitoring.",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

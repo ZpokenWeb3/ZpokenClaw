@@ -264,7 +264,11 @@ export function createInitialState(
   const now = new Date().toISOString();
   return {
     active: true,
-    ownerSessionKey,
+    // v2.10: Guard against empty sessionKey. Empty string is falsy in JS,
+    // causing isOwnerSession() to return true for ALL sessions (line 254:
+    // `if (!state.ownerSessionKey) return true`). With a real key, only
+    // the originating session is treated as owner.
+    ownerSessionKey: ownerSessionKey || `session-${Date.now()}`,
     originalRequest,
     phase: 1,
     criteria: criteria.map(c => ({ ...c, status: "pending" as const })),

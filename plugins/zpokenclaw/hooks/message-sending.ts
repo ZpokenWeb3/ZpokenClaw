@@ -159,35 +159,33 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       }
 
       // ================================================================
-      // Gate 2a: Stale-delivery guard — block delivery after session gap
-      // without a recent eval PASS. Prevents the false-completion pattern:
-      // task active → abort/gap → resume → deliver partial results.
+      // Gate 2a: REMOVED (v2.10)
+      //
+      // Previously blocked all substantive messages after session interruption
+      // until task_eval passed within 5 minutes. This created a permanent
+      // deadlock because clearInterruption() was never called, meaning the
+      // interruptedAt flag was write-once. Combined with Gate 3 blocking
+      // intermediate messages, the agent could never communicate.
+      //
+      // The interruption recovery context in before_prompt_build (section 3a)
+      // provides sufficient guidance without hard-blocking delivery.
       // ================================================================
-      if (state?.active && state.interruptedAt && isSubstantiveReply(outContent)) {
-        const lastEvalPassedRecently = state.lastEvalAt
-          && !state.lastEvalFailed
-          && (Date.now() - new Date(state.lastEvalAt).getTime()) < 5 * 60 * 1000;
 
-        if (!lastEvalPassedRecently) {
-          const unmetCount = state.criteria.filter(c => c.status !== "pass").length;
-
-          switch (mode) {
-            case "strict":
-              api.logger.warn?.(
-                `zpokenclaw: Gate 2a BLOCKED — stale delivery after interruption (${unmetCount} unmet, interrupted at ${state.interruptedAt})`
-              );
-              if (outContent !== content) {
-                return { content: `🛑 [eval-loop] Task was interrupted — must verify and call task_eval before delivering.` + `\n\n---\n` + outContent.slice(content.length) };
-              }
-              return { content: `🛑 [eval-loop] Task was interrupted at ${state.interruptedAt}. Cannot deliver without verifying completeness — call task_eval first.` };
-            case "soft":
-              api.logger.warn?.(
-                `zpokenclaw: Gate 2a WARNING — stale delivery after interruption`
-              );
-              return { content: outContent + `\n\n🛑 [eval-loop] WARNING: This task was interrupted. Results may be incomplete. Call task_eval to verify.` };
-            case "audit":
-              api.logger.info?.(`zpokenclaw: Gate 2a audit — stale delivery after interruption`);
-              break;
+      // ================================================================
+      // Gate 3a: Pipeline self-step output enforcement (Phase E)
+      // (Moved before Gate 3 in v2.10 — was previously Gate 4 and
+      // unreachable due to Gate 3's early returns.)
+      // ================================================================
+      if (state?.active && state?.pipelineId && isSubstantiveReply(outContent)) {
+        const pid: string = state.pipelineId;
+        const selfStep = getActiveSelfStep(workspaceDir, pid);
+        if (selfStep) {
+          const sid: string = selfStep!.id;
+          if (!outputFileExists(workspaceDir, pid, sid)) {
+            api.logger.info?.("zpokenclaw: Gate 3a — self-step output file missing, blocking");
+            return {
+              content: "[pipeline] Self-step \"" + sid + "\" requires output. Write to .pipeline/" + pid + "/" + sid + ".output.json before responding.",
+            };
           }
         }
       }
@@ -224,56 +222,25 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
       const unmetList = unmetCriteria.map(c => c.text).join("; ");
 
-      switch (mode) {
-        case "strict": {
-          // REPLACE, don't cancel — save original for recovery
-          api.logger.warn?.(
-            `zpokenclaw: Gate 3 REPLACE — ${check.unmetCount} unmet: ${unmetList}`
-          );
-          state.lastBlocked = {
-            content: content.slice(0, 5000), // Cap at 5KB
-            reasons: unmetCriteria.map(c => c.text),
-            gate: "criteria",
-            timestamp: new Date().toISOString(),
-          };
-          writeState(workspaceDir, state);
-
-          // Even when replacing, include escalation notices
-          const replaceMsg = `⏳ [eval-loop] Validating response against ${unmetCriteria.length} criteria — retrying to meet requirements...`;
-          if (outContent !== content) {
-            return { content: replaceMsg + `\n\n---\n` + outContent.slice(content.length) };
-          }
-          return { content: replaceMsg };
-        }
-        case "soft":
-          api.logger.warn?.(
-            `zpokenclaw: Gate 3 WARNING — ${check.unmetCount} unmet: ${unmetList}`
-          );
-          return {
-            content: outContent + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
-          };
-        case "audit":
-          api.logger.info?.(
-            `zpokenclaw: Gate 3 audit — ${check.unmetCount} unmet: ${unmetList}`
-          );
-          return outContent !== content ? { content: outContent } : undefined;
-      }
-      // ================================================================
-      // Gate 4: Pipeline self-step output enforcement (Phase E)
-      // ================================================================
-      if (state?.pipelineId && isSubstantiveReply(outContent)) {
-        const pid: string = state.pipelineId;
-        const selfStep = getActiveSelfStep(workspaceDir, pid);
-        if (selfStep) {
-          const sid: string = selfStep!.id;
-          if (!outputFileExists(workspaceDir, pid, sid)) {
-            api.logger.info?.("zpokenclaw: Gate 4 — self-step output file missing, blocking");
-            return {
-              content: "[pipeline] Self-step \"" + sid + "\" requires output. Write to .pipeline/" + pid + "/" + sid + ".output.json before responding.",
-            };
-          }
-        }
-      }
+      // v2.10: Gate 3 is ALWAYS soft — warn, never block.
+      //
+      // Previously, strict mode REPLACED the agent's message with a retry
+      // directive and saved the original to state.lastBlocked. This created
+      // an inescapable loop: quickCheck evaluates final-deliverable criteria
+      // (all 13 engineer names, date patterns, etc.) against intermediate
+      // messages, which can never pass. The agent's output was silently
+      // swallowed, recovery context was injected, and the agent rewrote
+      // its approach endlessly.
+      //
+      // Criteria enforcement belongs in task_eval (which runs the full
+      // 4-layer evaluation at phase boundaries). Gate 3 now provides
+      // informational feedback only — the message always reaches the user.
+      api.logger.info?.(
+        `zpokenclaw: Gate 3 soft — ${check.unmetCount} unmet: ${unmetList}`
+      );
+      return {
+        content: outContent + `\n\n⚠️ [eval-loop] ${check.unmetCount} criteria may be unmet: ${unmetList}`,
+      };
 
     } catch (err) {
       api.logger.warn?.(`zpokenclaw: message_sending error (failing open): ${String(err)}`);
