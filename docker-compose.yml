@@ -1,0 +1,127 @@
+# ZpokenClaw — One-command deployment
+# Usage: docker compose up -d
+#
+# Prerequisites:
+#   1. Copy .env.example to .env and fill in your API keys
+#   2. Run: docker compose up -d
+#   3. Connect your Telegram bot to the gateway
+#
+# Services:
+#   - openclaw-gateway: Main agent gateway (port 18789)
+#   - searxng: Web search backend (port 8888, internal)
+#   - search-api: Search bridge for OpenClaw (port 3479, internal)
+
+services:
+  # ── OpenClaw Gateway ──────────────────────────────────────────────
+  openclaw-gateway:
+    image: node:22-alpine
+    container_name: zpokenclaw-gateway
+    working_dir: /app
+    command: >
+      sh -c "
+        npm install -g openclaw &&
+        mkdir -p /root/.openclaw/extensions &&
+        cp -r /zpokenclaw /root/.openclaw/extensions/zpokenclaw &&
+        cd /root/.openclaw/extensions/zpokenclaw && npm install --production &&
+        openclaw gateway --port 18789 --bind 0.0.0.0
+      "
+    ports:
+      - "${GATEWAY_PORT:-18789}:18789"
+    volumes:
+      - ./:/zpokenclaw:ro
+      - openclaw-data:/root/.openclaw
+      - gateway-workspace:/workspace
+    environment:
+      - OPENCLAW_GATEWAY_TOKEN=${GATEWAY_TOKEN:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - LLM_API_BASE=${LLM_API_BASE:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+    depends_on:
+      searxng:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:18789/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # ── SearXNG — Web Search ──────────────────────────────────────────
+  searxng:
+    image: searxng/searxng:latest
+    container_name: zpokenclaw-searxng
+    volumes:
+      - searxng-data:/etc/searxng
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-zpokenclaw-search-secret-change-me}
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ── Search API Bridge ─────────────────────────────────────────────
+  search-api:
+    image: node:22-alpine
+    container_name: zpokenclaw-search-api
+    working_dir: /app
+    command: >
+      sh -c "
+        cat > server.js << 'SCRIPT'
+        const http = require('http');
+        const SEARXNG = process.env.SEARXNG_URL || 'http://searxng:8080';
+
+        const server = http.createServer(async (req, res) => {
+          if (req.url === '/health') {
+            res.writeHead(200); res.end('ok'); return;
+          }
+          if (!req.url?.startsWith('/search')) {
+            res.writeHead(404); res.end('not found'); return;
+          }
+          const url = new URL(req.url, 'http://localhost');
+          const q = url.searchParams.get('q');
+          if (!q) { res.writeHead(400); res.end('missing q'); return; }
+
+          try {
+            const sUrl = SEARXNG + '/search?q=' + encodeURIComponent(q) + '&format=json&categories=general';
+            const resp = await fetch(sUrl);
+            const data = await resp.json();
+            const results = (data.results || []).slice(0, 10).map(r => ({
+              title: r.title, url: r.url, snippet: r.content
+            }));
+            res.writeHead(200, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({results}));
+          } catch (e) {
+            res.writeHead(502); res.end(JSON.stringify({error: String(e)}));
+          }
+        });
+        server.listen(3479, () => console.log('search-api on :3479'));
+        SCRIPT
+        node server.js
+      "
+    environment:
+      - SEARXNG_URL=http://searxng:8080
+    depends_on:
+      searxng:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3479/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  openclaw-data:
+  gateway-workspace:
+  searxng-data:
