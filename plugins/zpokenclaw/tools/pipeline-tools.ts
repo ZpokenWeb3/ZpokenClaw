@@ -546,8 +546,8 @@ First call pipeline_templates to see available templates and their parameters.`,
       // Now delegate to the pipeline_define logic
       // We'll build the pipeline state directly here
       const workspaceDir = (ctx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
-      const sessionKey = (ctx as any).sessionKey;
-      const state = readState(workspaceDir);
+      const sessionKey = (ctx as any)?.sessionKey ?? "";
+      const state = readState(workspaceDir, sessionKey);
 
       if (!state?.active) {
         return textResult("No active task. Call task_eval(phase=1) first to start a task.", false);
@@ -570,7 +570,6 @@ First call pipeline_templates to see available templates and their parameters.`,
       }
 
       // Create pipeline state
-      const pipelineId = `tpl-${template.id}-${Date.now()}`;
       const definition = {
         steps,
         maxDurationSeconds: params.maxDurationSeconds ?? DEFAULT_MAX_DURATION,
@@ -578,16 +577,16 @@ First call pipeline_templates to see available templates and their parameters.`,
         maxConcurrent: DEFAULT_MAX_CONCURRENT,
       };
 
-      const pipelineState = createPipelineState(pipelineId, state.ownerSessionKey, definition);
+      const pipelineState = createPipelineState(definition, state.ownerSessionKey);
       writePipelineState(workspaceDir, pipelineState);
 
-      state.pipelineId = pipelineId;
+      state.pipelineId = pipelineState.id;
       writeState(workspaceDir, state, sessionKey);
 
       const stepList = steps.map(s => `  ${s.id} (${s.mode})`).join("\n");
       return textResult(
-        `Pipeline created from template "${template.name}" (${pipelineId})\n\nSteps:\n${stepList}\n\nParams: ${JSON.stringify(params.params)}`,
-        true, { pipelineId, template: template.id },
+        `Pipeline created from template "${template.name}" (${pipelineState.id})\n\nSteps:\n${stepList}\n\nParams: ${JSON.stringify(params.params)}`,
+        true, { pipelineId: pipelineState.id, template: template.id },
       );
     },
   });
