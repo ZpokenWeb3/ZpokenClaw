@@ -26,6 +26,7 @@ import {
 } from "../state.js";
 import { readPipelineState, cleanupPipelineFiles } from "../pipeline/pipeline-state.js";
 import { verifyData, type VerificationResult, type CrossCheckResult } from "../data-verifier.js";
+import { onTaskComplete } from "../services/auto-memory.js";
 
 // Phases where Layer 2 (final output criteria) is evaluated
 const DATA_PHASES = new Set([3, 4, 6]);
@@ -93,7 +94,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       const workspaceDir = (toolCtx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
       const sessionKey = (toolCtx as any)?.sessionKey ?? "";
 
-      let state = readState(workspaceDir);
+      let state = readState(workspaceDir, sessionKey);
 
       // Phase 1 initialization
       if (params.phase === 1 && params.criteria && params.criteria.length > 0) {
@@ -113,7 +114,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
           maxIterations,
           sessionKey,
         );
-        writeState(workspaceDir, state);
+        writeState(workspaceDir, state, sessionKey);
       }
 
       // Criteria updates on later phases
@@ -127,7 +128,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
           semantic: c.semantic ?? false,
           status: "pending" as const,
         }));
-        writeState(workspaceDir, state);
+        writeState(workspaceDir, state, sessionKey);
       }
 
       // No state — can't evaluate
@@ -152,7 +153,7 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
       // Max iterations exceeded
       if (currentIteration > state.maxIterations) {
         state.lastEvalAt = new Date().toISOString();
-        writeState(workspaceDir, state);
+        writeState(workspaceDir, state, sessionKey);
 
         return {
           content: [{
@@ -334,26 +335,27 @@ Returns PASS or FAIL with specific unmet criteria. Max ${maxIterations} retries 
         state.lastEvalPhase = params.phase;
       }
 
-      writeState(workspaceDir, state);
-
-      // Phase 6 + pass → clear state entirely
-      if (params.phase === 6 && overallPass) {
-        clearState(workspaceDir);
-        // Restore HEARTBEAT.md to normal
-        try {
-          writeFileSync(join(workspaceDir, "HEARTBEAT.md"), "HEARTBEAT_OK\n", "utf-8");
-        } catch { /* non-critical */ }
-      }
-
-      // Pipeline completion unlink (Phase E)
+      // Pipeline completion unlink — must run BEFORE clearState to avoid
+      // resurrecting the state file after deletion.
       if (overallPass && state.pipelineId) {
         const pipeline = readPipelineState(workspaceDir, state.pipelineId);
         if (pipeline?.status === "complete" || pipeline?.status === "aborted") {
           const pipelineIdToClean = state.pipelineId;
           state.pipelineId = undefined;
-          writeState(workspaceDir, state);
           cleanupPipelineFiles(workspaceDir, pipelineIdToClean);
         }
+      }
+
+      writeState(workspaceDir, state, sessionKey);
+
+      // Phase 6 + pass → extract memory before clearing state
+      if (params.phase === 6 && overallPass) {
+        onTaskComplete(workspaceDir, state);
+        clearState(workspaceDir, sessionKey);
+        // Restore HEARTBEAT.md to normal
+        try {
+          writeFileSync(join(workspaceDir, "HEARTBEAT.md"), "HEARTBEAT_OK\n", "utf-8");
+        } catch { /* non-critical */ }
       }
 
       if (overallPass) {
@@ -435,9 +437,10 @@ WARNING: If criteria are still unmet, you MUST pass acknowledge_incomplete=true 
       })),
     }),
 
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, toolCtx) {
       const workspaceDir = (toolCtx as any)?.workspaceDir ?? api.resolvePath?.(".") ?? process.cwd();
-      const state = readState(workspaceDir);
+      const sessionKey = (toolCtx as any)?.sessionKey ?? "";
+      const state = readState(workspaceDir, sessionKey);
 
       if (!state) {
         return {
@@ -479,7 +482,10 @@ WARNING: If criteria are still unmet, you MUST pass acknowledge_incomplete=true 
         : Infinity;
       const noRecentPass = lastEvalAge > 10 || state.lastEvalFailed !== false;
 
-      clearState(workspaceDir);
+      // Extract memory before clearing (captures both complete and acknowledged-incomplete tasks)
+      onTaskComplete(workspaceDir, state);
+
+      clearState(workspaceDir, sessionKey);
       // Restore HEARTBEAT.md to normal
       try {
         writeFileSync(join(workspaceDir, "HEARTBEAT.md"), "HEARTBEAT_OK\n", "utf-8");

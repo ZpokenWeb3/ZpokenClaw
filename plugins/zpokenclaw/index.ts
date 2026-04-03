@@ -19,6 +19,8 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import { registerTaskEvalTools } from "./tools/task-eval.js";
 import { registerTaskMgmtTools } from "./tools/task-mgmt.js";
 import { registerPipelineTools } from "./tools/pipeline-tools.js";
+import { registerSkillTools } from "./tools/skill-tools.js";
+import { loadAllSkills } from "./services/skill-loader.js";
 import { registerBeforePromptBuildHook } from "./hooks/before-prompt-build.js";
 import { registerMessageSendingHook, type GateMode } from "./hooks/message-sending.js";
 import { registerBeforeToolCallHook } from "./hooks/before-tool-call.js";
@@ -107,7 +109,14 @@ export default function register(api: OpenClawPluginApi) {
   registerTaskEvalTools(api, maxIterations, judgeConfig);
   registerTaskMgmtTools(api, maxIterations);
   registerPipelineTools(api);
-  api.logger.info?.("zpokenclaw v2: task management + pipeline tools registered");
+  registerSkillTools(api);
+  api.logger.info?.("zpokenclaw v2: task management + pipeline + skill tools registered");
+
+  // ── Skills initialization ──────────────────────────────────────
+  const pluginDir = api.resolvePath?.(".") ?? ".";
+  const workspaceDir = (api.config as any)?.workspace?.path ?? process.cwd();
+  const skills = loadAllSkills(workspaceDir, pluginDir);
+  api.logger.info?.(`zpokenclaw v2: loaded ${skills.length} skill(s)`);
 
   // ── Hooks ───────────────────────────────────────────────────────
 

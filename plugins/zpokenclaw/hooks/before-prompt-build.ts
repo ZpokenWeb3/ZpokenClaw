@@ -19,6 +19,7 @@ import { readState, writeState, isOwnerSession, addEscalation, markInterrupted, 
 import { resetTurnState, markAutoSearchDone, markSideConversation } from "../turn-state.js";
 import { resetExecCheckpointCounter } from "./before-tool-call.js";
 import { searchMemoryFiles } from "../memory-search.js";
+import { matchSkills, loadSkillBody } from "../services/skill-loader.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
 import { formatDaemonStatus, isDaemonRelevant } from "../services/daemon-bridge.js";
 import { enqueue, dequeue, looksLikeNewTask, queueStatus } from "../services/message-queue.js";
@@ -106,6 +107,17 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         }
         // Mark auto-search as done, but distinguish whether it found results
         markAutoSearchDone(!!memoryContext);
+
+        // Skill matching — inject best matching skill's instructions
+        const skillMatches = matchSkills(prompt, 3);
+        if (skillMatches.length > 0) {
+          const best = skillMatches[0];
+          const loaded = loadSkillBody(best.skill);
+          if (loaded.body) {
+            parts.push(`[SKILL: ${loaded.name}]\n${loaded.body}`);
+            api.logger.info?.(`zpokenclaw: auto-matched skill "${loaded.name}" (score: ${best.score})`);
+          }
+        }
       }
 
       // ================================================================

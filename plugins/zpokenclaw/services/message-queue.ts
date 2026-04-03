@@ -12,7 +12,7 @@
  * TTL: 30 minutes — expired items are auto-discarded.
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 export type QueuePriority = "now" | "next" | "later";
@@ -64,7 +64,6 @@ function writeQueue(workspaceDir: string, queue: MessageQueue): void {
   const p = queuePath(workspaceDir);
   const tmp = p + ".tmp";
   writeFileSync(tmp, JSON.stringify(queue, null, 2), "utf-8");
-  const { renameSync } = require("node:fs");
   renameSync(tmp, p);
 }
 

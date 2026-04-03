@@ -12,7 +12,7 @@
  * The callback synthetic message triggers a new turn.
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 export interface PendingApproval {
@@ -65,7 +65,6 @@ function writeApprovals(workspaceDir: string, approvals: PendingApproval[]): voi
   const trimmed = approvals.slice(-20);
   const tmp = p + ".tmp";
   writeFileSync(tmp, JSON.stringify(trimmed, null, 2), "utf-8");
-  const { renameSync } = require("node:fs");
   renameSync(tmp, p);
 }
 

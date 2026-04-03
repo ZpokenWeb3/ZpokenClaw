@@ -9,7 +9,7 @@
  *   - On completion, summary is sent with expandable details
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 export type WorkerStatus = "pending" | "running" | "done" | "failed";
@@ -58,7 +58,6 @@ function writeProgress(workspaceDir: string, state: ProgressState): void {
   const p = progressPath(workspaceDir);
   const tmp = p + ".tmp";
   writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
-  const { renameSync } = require("node:fs");
   renameSync(tmp, p);
 }
 
@@ -194,7 +193,6 @@ export function renderProgress(state: ProgressState): string {
 export function clearTracking(workspaceDir: string): void {
   const p = progressPath(workspaceDir);
   if (existsSync(p)) {
-    const { unlinkSync } = require("node:fs");
     unlinkSync(p);
   }
 }
