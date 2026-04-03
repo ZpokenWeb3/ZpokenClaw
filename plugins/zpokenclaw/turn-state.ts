@@ -22,6 +22,44 @@ const CONTEXT_TOOLS = new Set([
   // Shell-based search (tracked separately in after_tool_call)
 ]);
 
+// ── Progress tracking (for edit-in-place Telegram messages) ─────────
+
+let _progressMessageId: number | null = null;
+let _progressChatId: string | null = null;
+let _progressUpdateCount = 0;
+let _progressToolCount = 0;
+let _progressLastActivity: string | null = null;
+let _progressRecentActivities: string[] = [];
+
+export function setProgressMessage(chatId: string, messageId: number): void {
+  _progressChatId = chatId;
+  _progressMessageId = messageId;
+  _progressUpdateCount = 0;
+}
+
+export function getProgressMessage(): { chatId: string | null; messageId: number | null; updateCount: number } {
+  return { chatId: _progressChatId, messageId: _progressMessageId, updateCount: _progressUpdateCount };
+}
+
+export function incrementProgressUpdate(): void {
+  _progressUpdateCount++;
+}
+
+export function trackToolActivity(description: string): void {
+  _progressToolCount++;
+  _progressLastActivity = description;
+  _progressRecentActivities.push(description);
+  if (_progressRecentActivities.length > 5) _progressRecentActivities.shift();
+}
+
+export function getProgressSummary(): { toolCount: number; lastActivity: string | null; recentActivities: string[] } {
+  return {
+    toolCount: _progressToolCount,
+    lastActivity: _progressLastActivity,
+    recentActivities: [..._progressRecentActivities],
+  };
+}
+
 // ── Per-turn flags (reset every turn) ───────────────────────────────
 
 let _memorySearchCalled = false;
@@ -76,6 +114,12 @@ export function resetTurnState(): void {
   _errorLoopBroken = false;
   _errorLoopCount = 0;
   _pendingPipelineStepId = null;
+  _progressMessageId = null;
+  _progressChatId = null;
+  _progressUpdateCount = 0;
+  _progressToolCount = 0;
+  _progressLastActivity = null;
+  _progressRecentActivities = [];
 }
 
 export function markMemorySearchCalled(): void {

@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-04-03
+
+### Added
+
+- **Permission gate** — Content-aware risk classification in `before-tool-call.ts` with three tiers (safe/needs_ack/blocked). Pre-approved safe exec prefixes for read-only commands. Autonomous-mode bypass prevents deadlocks during cron/heartbeat/sub-agent sessions. Inspired by Claude Code's layered permission pipeline.
+
+- **Inline keyboard approvals** — Two-phase approval flow for blocked operations. `approval-state.ts` manages pending approvals with 5-min TTL. Sends `[Approve] [Deny]` inline buttons via gateway SDK. Callback queries resolved in `before-prompt-build.ts`. Supports both button clicks and text input ("approve"/"deny").
+
+- **Denial tracker** — Circuit breaker in `services/denial-tracker.ts`. After 3 consecutive denials or 15 total, escalates to user instead of silently blocking.
+
+- **Edit-in-place progress** — `message-sending.ts` intercepts progress messages and edits existing Telegram messages instead of sending new ones. `turn-state.ts` tracks messageId, chatId, tool count, last activity, and 5-item activity buffer. `message_sent` hook captures messageId for subsequent edits.
+
+- **Slash commands** — `/tasks` (task registry), `/status` (combined health: daemon + services + tasks), `/memory [query]` (list/search workspace memory), `/queue` (priority message queue, `/queue clear` to drain).
+
+- **Priority message queue** — `services/message-queue.ts` with `now > next > later` priorities. 30-min TTL with auto-expiry. `looksLikeNewTask()` distinguishes substantial requests (queue) from quick questions (answer inline). Auto-dequeue on task completion via `before-prompt-build.ts`.
+
+- **Daemon bridge** — `services/daemon-bridge.ts` reads OC12 daemon state files (`cycle_history.jsonl`, `STATE.md`) for gateway consumption. Keyword-gated context injection (only when user mentions health/server/daemon). Token-budgeted at ~500 tokens max.
+
+- **Progress tracker** — `services/progress-tracker.ts` tracks multiple concurrent workers with compact tree-view rendering. Supports parallel-workers-with-synthesis pattern.
+
+- **Tool activity tracking** — `describeToolActivity()` in `before-tool-call.ts` generates human-readable descriptions ("Reading daemon.py", "Running: git status") for progress display.
+
+- **Daemon telegram block handler** — `daemon.py` now parses and sends ` ```telegram``` ` blocks. Previously silently dropped despite SOUL.md instructing the LLM to produce them.
+
+- **Atomic file writes** — `daemon.py` `write_file()` uses tmp+rename pattern to prevent torn reads from the gateway bridge.
+
+- **Architecture V2 document** — Comprehensive design doc with system diagram, 5-phase implementation plan, validation results from 4 parallel agents, safety assessment, and Claude Code pattern mapping.
+
+- **GitHub analytics skill** — `daemon/skills/github_analytics.md` — task templates for GitHub activity analysis (commits, PRs, issues, reviews) with API strategy guide (Search API for discovery, REST API for truth).
+
+### Changed
+
+- `before-prompt-build.ts` — Added sections: 3c (approval callback resolution), 4 (message queue integration with side-conversation detection), 4b (queue drain on idle), 9b (daemon bridge context injection)
+- `before-tool-call.ts` — Permission gate added at top of handler, tool activity tracking
+- `message-sending.ts` — Progress edit-in-place before gates, escalation-aware cancel
+- `turn-state.ts` — Progress state fields (messageId, chatId, toolCount, activities)
+- `loop-commands.ts` — Four new commands with imports for task-registry, daemon-bridge, health-monitor, message-queue
+
 ## [2.10.0] - 2026-04-02
 
 ### Fixed
