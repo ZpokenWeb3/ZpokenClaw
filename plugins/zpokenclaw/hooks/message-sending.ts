@@ -23,6 +23,10 @@ import {
   recordOutboundMessage,
   isRepetition,
   isSideConversation,
+  getProgressMessage,
+  setProgressMessage,
+  incrementProgressUpdate,
+  getProgressSummary,
 } from "../turn-state.js";
 
 export type GateMode = "strict" | "soft" | "audit";
@@ -72,6 +76,45 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
 
       // Skip all gates for side conversations
       if (isSideConversation()) return;
+
+      // ================================================================
+      // Progress Edit-in-Place — edit existing message instead of flooding
+      // Only for short progress-like messages. Check for pending escalations
+      // first — if escalations exist, skip editing so they get delivered.
+      // ================================================================
+      const trimmed = content.trim();
+      const isProgress = !isSubstantiveReply(content) && trimmed.length > 0 &&
+        trimmed.length < 500 && SKIP_PATTERNS.some(p => p.test(trimmed));
+
+      if (isProgress) {
+        const state_ = readState(workspaceDir);
+        const hasEscalations = state_?.pendingEscalations?.some(
+          (e: any) => !e.delivered
+        );
+
+        if (!hasEscalations) {
+          const progress = getProgressMessage();
+          if (progress.messageId && progress.chatId && progress.updateCount < 30) {
+            // Edit existing progress message
+            try {
+              const { editMessageTelegram } = require("openclaw/plugin-sdk");
+              if (typeof editMessageTelegram === "function") {
+                const summary = getProgressSummary();
+                const enriched = summary.lastActivity
+                  ? `${trimmed}\n_${summary.lastActivity}_`
+                  : trimmed;
+                editMessageTelegram(progress.chatId, progress.messageId, enriched);
+                incrementProgressUpdate();
+                return { cancel: true };
+              }
+            } catch {
+              // editMessageTelegram not available — fall through to normal send
+            }
+          }
+          // First progress message in this turn — let it send normally.
+          // We'll capture the messageId in the message_sent hook.
+        }
+      }
 
       // ================================================================
       // Escalation Delivery — runs FIRST, before all gates.
@@ -246,4 +289,28 @@ export function registerMessageSendingHook(api: OpenClawPluginApi, mode: GateMod
       api.logger.warn?.(`zpokenclaw: message_sending error (failing open): ${String(err)}`);
     }
   }, { priority: 50 });
+
+  // ================================================================
+  // message_sent — capture messageId for progress edit-in-place
+  // ================================================================
+  api.on("message_sent", (event: any) => {
+    try {
+      const content = (event.content ?? "").trim();
+      if (!content) return;
+
+      // If this was a progress-like message, capture its ID for future edits
+      const isProgress = content.length < 500 &&
+        SKIP_PATTERNS.some(p => p.test(content));
+
+      if (isProgress && event.success) {
+        const messageId = (event as any).messageId;
+        const chatId = (event as any).chatId ?? event.to;
+        if (messageId && chatId) {
+          setProgressMessage(String(chatId), Number(messageId));
+        }
+      }
+    } catch {
+      // Non-critical — ignore
+    }
+  });
 }

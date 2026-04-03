@@ -1,13 +1,20 @@
 /**
- * Plugin commands — /loop, /stop, /retry, /skip
+ * Plugin commands — /loop, /stop, /retry, /skip, /pipeline,
+ *                   /tasks, /status, /memory, /queue
  *
  * Registered via api.registerCommand(). Invokable from Telegram.
  * These bypass the LLM entirely and execute instantly.
  */
 
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { readState, writeState, clearState } from "../state.js";
 import { readPipelineState } from "../pipeline/pipeline-state.js";
+import { listTasks } from "../task-registry.js";
+import { formatDaemonStatus } from "../services/daemon-bridge.js";
+import { readServiceAlerts } from "../services/health-monitor.js";
+import { formatQueue, drainAll } from "../services/message-queue.js";
 
 /** Resolve workspace from command context config, with fallbacks. */
 function resolveWorkspace(ctx: any, api: OpenClawPluginApi): string {
@@ -222,6 +229,197 @@ export function registerLoopCommands(api: OpenClawPluginApi) {
       }
 
       return { text: lines.join("\n") };
+    },
+  });
+
+  // =========================================================================
+  // /tasks — list active and recent tasks
+  // =========================================================================
+  api.registerCommand({
+    name: "tasks",
+    description: "List active and recent tasks from the task registry",
+    acceptsArgs: false,
+    requireAuth: true,
+    handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
+      const tasks = listTasks(workspaceDir);
+
+      if (tasks.length === 0) {
+        return { text: "No tasks in registry." };
+      }
+
+      const state = readState(workspaceDir);
+      const activeId = state?.active ? (state as any).taskId : null;
+
+      const lines: string[] = [`**Tasks** (${tasks.length} total)\n`];
+
+      // Sort: active first, then by creation date (newest first)
+      const sorted = [...tasks].sort((a, b) => {
+        if (a.taskId === activeId) return -1;
+        if (b.taskId === activeId) return 1;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+
+      for (const task of sorted.slice(0, 10)) {
+        const isActive = task.taskId === activeId;
+        const icon = isActive ? "▶️" : task.completedAt ? "✅" : "⬜";
+        const req = task.state?.originalRequest ?? "(no description)";
+        const short = req.length > 60 ? req.slice(0, 57) + "..." : req;
+        const age = Math.round((Date.now() - new Date(task.createdAt).getTime()) / 60000);
+        const ageStr = age < 60 ? `${age}m ago` : `${Math.round(age / 60)}h ago`;
+        lines.push(`${icon} \`${task.taskId}\` — ${short} (${ageStr})`);
+      }
+
+      if (tasks.length > 10) {
+        lines.push(`\n_...and ${tasks.length - 10} more_`);
+      }
+
+      return { text: lines.join("\n") };
+    },
+  });
+
+  // =========================================================================
+  // /status — combined system health (daemon + services + tasks)
+  // =========================================================================
+  api.registerCommand({
+    name: "status",
+    description: "Show combined system health: daemon, services, and active tasks",
+    acceptsArgs: false,
+    requireAuth: true,
+    handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
+      const lines: string[] = ["**System Status**\n"];
+
+      // Daemon status
+      try {
+        lines.push(formatDaemonStatus());
+      } catch {
+        lines.push("OC12 Daemon: unavailable");
+      }
+
+      // Service health
+      lines.push("");
+      try {
+        const stateDir = workspaceDir;
+        const alerts = readServiceAlerts(stateDir);
+        lines.push(alerts ? `Services: ⚠️\n${alerts}` : "Services: ✅ all OK");
+      } catch {
+        lines.push("Services: unknown (monitor not initialized)");
+      }
+
+      // Active task
+      lines.push("");
+      const state = readState(workspaceDir);
+      if (state?.active) {
+        const req = state.originalRequest ?? "(unknown)";
+        const short = req.length > 60 ? req.slice(0, 57) + "..." : req;
+        const unmet = state.criteria?.filter((c: any) => c.status !== "pass").length ?? 0;
+        const total = state.criteria?.length ?? 0;
+        lines.push(`Active task: ${short}`);
+        lines.push(`Phase: ${state.phase} | Criteria: ${total - unmet}/${total} met`);
+      } else {
+        lines.push("Active task: none");
+      }
+
+      // Taskman tasks
+      try {
+        const tasks = listTasks(workspaceDir);
+        const active = tasks.filter(t => !t.completedAt).length;
+        if (active > 0) {
+          lines.push(`Taskman: ${active} running`);
+        }
+      } catch {}
+
+      return { text: lines.join("\n") };
+    },
+  });
+
+  // =========================================================================
+  // /memory — list and search workspace memory files
+  // =========================================================================
+  api.registerCommand({
+    name: "memory",
+    description: "List workspace memory files, or search with /memory <query>",
+    acceptsArgs: true,
+    requireAuth: true,
+    handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
+      const memoryDir = join(workspaceDir, "memory");
+      const args = ((ctx as any).args ?? "").trim();
+
+      if (!existsSync(memoryDir)) {
+        return { text: "No memory directory found." };
+      }
+
+      const files = readdirSync(memoryDir)
+        .filter((f: string) => f.endsWith(".md"))
+        .sort()
+        .reverse();
+
+      if (files.length === 0) {
+        return { text: "No memory files found." };
+      }
+
+      // If args provided, search within files
+      if (args) {
+        const query = args.toLowerCase();
+        const matches: string[] = [];
+        for (const file of files.slice(0, 20)) {
+          try {
+            const content = readFileSync(join(memoryDir, file), "utf-8");
+            if (content.toLowerCase().includes(query)) {
+              const lineMatch = content.split("\n").find(
+                (l: string) => l.toLowerCase().includes(query)
+              );
+              matches.push(`📄 **${file}**: ${lineMatch?.trim().slice(0, 80) ?? "(match in body)"}`);
+            }
+          } catch {}
+        }
+        if (matches.length === 0) {
+          return { text: `No matches for "${args}" in memory files.` };
+        }
+        return { text: `**Memory search:** "${args}"\n\n${matches.join("\n")}` };
+      }
+
+      // No args — list files
+      const lines = [`**Memory files** (${files.length})\n`];
+      for (const file of files.slice(0, 15)) {
+        try {
+          const content = readFileSync(join(memoryDir, file), "utf-8");
+          const firstLine = content.split("\n").find((l: string) => l.trim() && !l.startsWith("---")) ?? "";
+          lines.push(`📄 ${file} — ${firstLine.trim().slice(0, 60)}`);
+        } catch {
+          lines.push(`📄 ${file}`);
+        }
+      }
+      if (files.length > 15) {
+        lines.push(`\n_...and ${files.length - 15} more_`);
+      }
+      return { text: lines.join("\n") };
+    },
+  });
+
+  // =========================================================================
+  // /queue — show and manage the message queue
+  // =========================================================================
+  api.registerCommand({
+    name: "queue",
+    description: "Show queued messages waiting for processing, or /queue clear to drain",
+    acceptsArgs: true,
+    requireAuth: true,
+    handler(ctx) {
+      const workspaceDir = resolveWorkspace(ctx, api);
+      const args = ((ctx as any).args ?? "").trim();
+
+      if (args === "clear") {
+        const items = drainAll(workspaceDir);
+        if (items.length === 0) {
+          return { text: "Queue was already empty." };
+        }
+        return { text: `Cleared ${items.length} queued message(s).` };
+      }
+
+      return { text: formatQueue(workspaceDir) };
     },
   });
 }

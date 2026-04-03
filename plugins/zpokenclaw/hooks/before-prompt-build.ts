@@ -20,6 +20,9 @@ import { resetTurnState, markAutoSearchDone, markSideConversation } from "../tur
 import { resetExecCheckpointCounter } from "./before-tool-call.js";
 import { searchMemoryFiles } from "../memory-search.js";
 import { readServiceAlerts } from "../services/health-monitor.js";
+import { formatDaemonStatus, isDaemonRelevant } from "../services/daemon-bridge.js";
+import { enqueue, dequeue, looksLikeNewTask, queueStatus } from "../services/message-queue.js";
+import { parseApprovalCallback, resolveApproval, getLatestPendingApproval } from "../approval-state.js";
 import { buildPipelineContext } from "../pipeline/pipeline-executor.js";
 import { readPipelineState } from "../pipeline/pipeline-state.js";
 
@@ -194,7 +197,56 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
       }
 
       // ================================================================
-      // 4. SIDE-CONVERSATION DETECTION
+      // 3c. APPROVAL CALLBACK — resolve pending permission approvals
+      // ================================================================
+      if (prompt.length > 0) {
+        const approval = parseApprovalCallback(prompt.trim());
+        if (approval) {
+          const resolved = resolveApproval(workspaceDir, approval.id, approval.action);
+          if (resolved) {
+            if (approval.action === "approved") {
+              parts.push([
+                `[PERMISSION APPROVED]`,
+                `The user approved: ${resolved.paramsSummary}`,
+                `You may now proceed with this operation.`,
+              ].join("\n"));
+            } else {
+              parts.push([
+                `[PERMISSION DENIED]`,
+                `The user denied: ${resolved.paramsSummary}`,
+                `Do NOT retry this operation. Find an alternative approach or ask the user.`,
+              ].join("\n"));
+            }
+          }
+        } else {
+          // Check if there's a text-based approval ("approve" / "deny")
+          const lowerPrompt = prompt.trim().toLowerCase();
+          if (lowerPrompt === "approve" || lowerPrompt === "yes, approve") {
+            const pending = getLatestPendingApproval(workspaceDir);
+            if (pending) {
+              resolveApproval(workspaceDir, pending.id, "approved");
+              parts.push([
+                `[PERMISSION APPROVED]`,
+                `The user approved: ${pending.paramsSummary}`,
+                `You may now proceed with this operation.`,
+              ].join("\n"));
+            }
+          } else if (lowerPrompt === "deny" || lowerPrompt === "no, deny") {
+            const pending = getLatestPendingApproval(workspaceDir);
+            if (pending) {
+              resolveApproval(workspaceDir, pending.id, "denied");
+              parts.push([
+                `[PERMISSION DENIED]`,
+                `The user denied: ${pending.paramsSummary}`,
+                `Do NOT retry this operation. Find an alternative approach.`,
+              ].join("\n"));
+            }
+          }
+        }
+      }
+
+      // ================================================================
+      // 4. SIDE-CONVERSATION DETECTION + MESSAGE QUEUE
       // ================================================================
       if (state?.active && prompt.length > 0) {
         const isSubagentResult = SUBAGENT_MARKERS.some(m =>
@@ -203,13 +255,44 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         const isRelated = isRelatedToTask(prompt, state.originalRequest);
 
         if (!isSubagentResult && !isRelated && prompt.length > 5) {
-          // New unrelated message during active loop
-          markSideConversation();
+          if (looksLikeNewTask(prompt)) {
+            // Substantial new request → queue it, tell agent to acknowledge
+            enqueue(workspaceDir, prompt, "next", "telegram");
+            const qs = queueStatus(workspaceDir);
+            markSideConversation();
+            parts.push([
+              `[QUEUED MESSAGE — DO NOT PROCESS AS TASK]`,
+              `You have an active eval loop for: "${state.originalRequest}"`,
+              `The user sent a NEW request that has been queued (${qs.total} in queue).`,
+              `Briefly acknowledge it was queued. Do NOT start working on it.`,
+              `Continue your current task. Queued items will be processed after completion.`,
+            ].join("\n"));
+          } else {
+            // Short question / side conversation → answer briefly
+            markSideConversation();
+            parts.push([
+              `[SIDE MESSAGE — NOT PART OF ACTIVE TASK]`,
+              `You have an active eval loop running for: "${state.originalRequest}"`,
+              `The user just sent a SEPARATE message. Answer it briefly and directly.`,
+              `Do NOT apply task criteria to this response. Resume the task loop after.`,
+            ].join("\n"));
+          }
+        }
+      }
+
+      // ================================================================
+      // 4b. QUEUE DRAIN — inject queued messages when no active task
+      // ================================================================
+      if (!state?.active) {
+        const next = dequeue(workspaceDir);
+        if (next) {
+          const qs = queueStatus(workspaceDir);
+          const remaining = qs.total > 0 ? ` (${qs.total} more in queue)` : "";
           parts.push([
-            `[SIDE MESSAGE — NOT PART OF ACTIVE TASK]`,
-            `You have an active eval loop running for: "${state.originalRequest}"`,
-            `The user just sent a SEPARATE message. Answer it briefly and directly.`,
-            `Do NOT apply task criteria to this response. Resume the task loop after.`,
+            `[QUEUED REQUEST — AUTO-PICKED UP${remaining}]`,
+            `This request was queued while a previous task was running:`,
+            `"${next.text}"`,
+            `Process it now as a new task.`,
           ].join("\n"));
         }
       }
@@ -542,6 +625,24 @@ export function registerBeforePromptBuildHook(api: OpenClawPluginApi) {
         }
       } catch {
         // Service monitor may not be initialized yet — ignore
+      }
+
+      // ================================================================
+      // 9b. DAEMON BRIDGE — inject OC12 daemon status when relevant
+      // Only when user asks about server/health/monitoring (keyword-gated)
+      // ================================================================
+      try {
+        const userText = Array.isArray(event.prompt)
+          ? event.prompt.map((m: any) => typeof m === "string" ? m : m.content ?? "").join(" ")
+          : String(event.prompt ?? "");
+        if (isDaemonRelevant(userText)) {
+          const daemonInfo = formatDaemonStatus();
+          if (daemonInfo) {
+            parts.push(`[DAEMON STATUS]\n${daemonInfo}`);
+          }
+        }
+      } catch {
+        // Daemon bridge is optional — ignore errors
       }
 
       // ================================================================
